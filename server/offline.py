@@ -107,6 +107,8 @@ def page(site=None, message=None, preview=False, b=None, mode='offline'):
               '__LOGO_SRC__': shape or '', '__MESSAGE__': html.escape(text[:280]), '__NAME__': name,
               '__NAME_JS__': name.replace('\\', '').replace("'", '’'), '__PREVIEW__': 'true' if preview else 'false',
               '__BRAND_V__': payload(b)['v'],
+              # acesso de desenvolvimento: só diz à página que o formulário escondido existe (a senha nunca passa por aqui)
+              '__DEV__': 'true' if mode == 'soon' and site and not preview and _dev_active(site) else 'false',
               # por último: o componente partilhado da assinatura X Delta Core, embutido (a página é um ficheiro único)
               '__XDC_SIGNATURE_JS__': SIGNATURE_JS.read_text(encoding='utf-8').replace('</', '<\\/') if SIGNATURE_JS.is_file() else ''}
     out = TEMPLATE.read_text(encoding='utf-8')
@@ -126,7 +128,25 @@ def payload(b=None, site=None):
     if site is not None:
         data['mode'] = 'soon' if mode_of(site) == 'soon' else 'offline'
         data['message'] = (site.get('offline_message') or '')[:280]
+        data['dev'] = data['mode'] == 'soon' and _dev_active(site)
     return data
+
+
+def _dev_active(site):
+    from . import devaccess
+    try:
+        return devaccess.active(site)
+    except Exception:
+        return False
+
+
+def keeps_running(site):
+    """«Em desenvolvimento» com acesso de desenvolvimento: os processos continuam a correr para o administrador ver o site."""
+    return bool(site and site.get('offline')) and _dev_active(site)
+
+
+def _running(site):
+    return not site.get('offline') or keeps_running(site)
 
 
 def _write(path, text):
@@ -194,10 +214,23 @@ if ($uri ~ "^/\\.well-known/") {{ set $xdc_offline 0; }}
 if ($xdc_offline) {{ return 444; }}
 '''
     soon = '\n    add_header X-XDC-Soon 1 always;' if mode == 'soon' else ''
+    dev = mode == 'soon' and _dev_active(site)
+    off = '\n    auth_request off;' if dev else ''
+    if dev:
+        from . import devaccess
+        # Acesso de desenvolvimento: sem o cookie, 503 logo aqui (o painel nem é chamado). Com o cookie, o auth_request pergunta ao
+        # painel se a sessão é válida; se não for (401), mostra a mesma página «Em preparação».
+        dev_routes = devaccess.nginx_block(site)
+        dev_gate = (f'if ($uri ~ "^{devaccess.PREFIX}/(login|logout|check)$") {{ set $xdc_offline 0; }}\n'
+                    f'if ($http_cookie ~ "{devaccess.NGINX_COOKIE}") {{ set $xdc_offline 0; }}\n')
+        dev_auth = f'auth_request {devaccess.PREFIX}/check;\n'
+        dev_error = f'error_page 401 =503 /{PAGE};\n'
+    else:
+        dev_routes = dev_gate = dev_auth = dev_error = ''
     return f'''# Managed by XDC Control: site «{site['id']}» {'em desenvolvimento' if mode == 'soon' else 'desligado'} no painel. Volta a ligá-lo em Sites e aplicações.
 error_page 503 /{PAGE};
-location = /{PAGE} {{
-    internal;
+{dev_error}location = /{PAGE} {{
+    internal;{off}
     root {folder};
     default_type text/html;
     add_header Cache-Control "no-store" always;
@@ -206,7 +239,7 @@ location = /{PAGE} {{
     add_header X-Robots-Tag "noindex" always;
     add_header X-Content-Type-Options nosniff always;
 }}
-location = /{BRAND_JSON} {{
+location = /{BRAND_JSON} {{{off}
     root {folder};
     default_type application/json;
     add_header Cache-Control "no-store" always;
@@ -214,12 +247,12 @@ location = /{BRAND_JSON} {{
     add_header X-Robots-Tag "noindex" always;
     add_header X-Content-Type-Options nosniff always;
 }}
-set $xdc_offline 1;
+{dev_routes}set $xdc_offline 1;
 if ($uri ~ "^/\\.well-known/") {{ set $xdc_offline 0; }}
 if ($uri = /{PAGE}) {{ set $xdc_offline 0; }}
 if ($uri = /{BRAND_JSON}) {{ set $xdc_offline 0; }}
-if ($xdc_offline) {{ return 503; }}
-'''
+{dev_gate}if ($xdc_offline) {{ return 503; }}
+{dev_auth}'''
 
 
 def apply(text, site):
@@ -243,10 +276,14 @@ def prepare(site, b=None):
     else:
         _write_folder(PAGES / site['id'], PAGE, page(site, b=b, mode=mode), b, site)
     SNIPPETS.mkdir(parents=True, exist_ok=True)
+    key_changed = False
+    if mode == 'soon' and _dev_active(site):
+        from . import devaccess
+        key_changed = devaccess.write_nginx_key()      # o ficheiro com a chave tem de existir antes de o Nginx o incluir
     conf = SNIPPETS / f"{site['id']}.conf"
     text = snippet(site)
     if conf.is_file() and conf.read_text() == text:
-        return False
+        return key_changed
     _write(conf, text)
     return True
 
@@ -319,19 +356,28 @@ SAID = {'offline': ('Página «Offline» criada com a marca do painel.', 'Nginx:
         'off': ('Desligado por completo: sem página.', 'Nginx: o domínio deixa de responder (a ligação fecha sem resposta).')}
 
 
-def switch(site_id, on, message, log=print, mode='offline'):
+PROCESSES = ('node', 'python', 'app', 'docker')
+DEV_SAID = ('Acesso de desenvolvimento ligado: só quem souber a senha deste site vê o site verdadeiro, e só no navegador onde a '
+            'escreveu. Para abrir o formulário: cinco toques no texto «Em desenvolvimento» (canto superior direito da página).')
+
+
+def switch(site_id, on, message, log=print, mode='offline', dev=None):
+    """`dev`: acesso de desenvolvimento (só em «Em desenvolvimento»). None mantém o que o site já tinha."""
     system.require_linux()
-    from . import deploy
+    from . import deploy, devaccess
     site = store.site(site_id)
     if not site:
         raise RuntimeError('Site não encontrado.')
     if not site.get('deployed_at'):
         raise RuntimeError('O projeto ainda não foi publicado.')
-    before = {k: site.get(k) for k in ('offline', 'offline_message', 'offline_since', 'offline_mode')}
+    before = {k: site.get(k) for k in ('offline', 'offline_message', 'offline_since', 'offline_mode', 'dev_access')}
     if on:
         was_off = bool(site.get('offline'))
+        was_running = _running(site)
         mode = mode if mode in MODES else 'offline'
-        site.update(offline=True, offline_mode=mode, offline_message=(message or '').strip()[:280], offline_since=site.get('offline_since') if was_off else time.time())
+        dev = bool(site.get('dev_access') if dev is None else dev) and mode == 'soon'
+        site.update(offline=True, offline_mode=mode, offline_message=(message or '').strip()[:280], offline_since=site.get('offline_since') if was_off else time.time(),
+                    dev_access=dev)
         store.save_site(site)
         try:
             # publish_nginx escreve a página e o ficheiro incluído e recarrega o Nginx quando este muda (também quando só muda o
@@ -339,24 +385,42 @@ def switch(site_id, on, message, log=print, mode='offline'):
             deploy.publish_nginx(site)
             log(SAID[mode][0])
             log(SAID[mode][1])
-            if was_off:                    # só mudou a maneira de estar fora do ar: os processos já estão parados
-                store.audit('site.offline.mode', f'{site_id} · {mode}')
-                log(DONE[mode])
-                return
         except Exception:
             site.update(before)
             store.save_site(site)
-            cleanup(site_id)
+            if was_off:
+                try:
+                    prepare(site)              # volta a pôr o ficheiro incluído no estado anterior (o virtual host continua a incluí-lo)
+                except OSError:
+                    pass
+            else:
+                cleanup(site_id)
             raise
-        stop_processes(site, log)
+        if not dev:
+            devaccess.disable(site_id)          # sem acesso de desenvolvimento: a senha e as sessões deixam de existir
+        if keeps_running(site):
+            log(DEV_SAID)
+            if not was_running and site.get('runtime') in PROCESSES:
+                log('A arrancar os processos do projeto (para o acesso de desenvolvimento)…')
+                deploy.restart(site, log)
+            elif was_running:
+                log('Os processos do projeto continuam a correr (acesso de desenvolvimento).')
+        elif was_running and was_off:
+            stop_processes(site, log)              # saiu do acesso de desenvolvimento: os processos param
+        if was_off:                    # só mudou a maneira de estar fora do ar
+            store.audit('site.offline.mode', f'{site_id} · {mode}' + (' · acesso dev' if dev else ''))
+            log(DONE[mode])
+            return
+        if not keeps_running(site):
+            stop_processes(site, log)
         deploy.refresh_routes_to(site_id, log)
-        store.audit('site.offline', f'{site_id} · {mode}')
+        store.audit('site.offline', f'{site_id} · {mode}' + (' · acesso dev' if dev else ''))
         log(DONE[mode])
     else:
-        if site.get('runtime') in ('node', 'python', 'app', 'docker'):
+        if site.get('runtime') in PROCESSES:
             log('A arrancar os processos do projeto…')
             deploy.restart(site, log)
-        site.update(offline=False, offline_since=None, offline_mode=None)
+        site.update(offline=False, offline_since=None, offline_mode=None, dev_access=False)
         store.save_site(site)
         try:
             deploy.publish_nginx(site)
@@ -365,6 +429,7 @@ def switch(site_id, on, message, log=print, mode='offline'):
             store.save_site(site)
             raise
         cleanup(site_id)
+        devaccess.disable(site_id)
         deploy.refresh_routes_to(site_id, log)
         store.audit('site.online', site_id)
         log('✓ Site ligado: o domínio volta a servir o projeto.')
@@ -375,6 +440,9 @@ class OfflineIn(BaseModel):
     offline: bool
     message: str = Field('', max_length=280)
     mode: str = Field('offline', pattern='^(offline|soon|off)$')
+    # acesso de desenvolvimento (só em «Em desenvolvimento»): None mantém; a senha só é precisa da primeira vez ou para a trocar
+    dev: bool | None = None
+    dev_password: str | None = Field(None, max_length=200)
 
 
 @router.post('/sites/{site_id}/offline')
@@ -388,11 +456,25 @@ def site_offline(site_id: str, data: OfflineIn, request: Request):
         raise HTTPException(409, 'Publica o projeto antes de o desligar.')
     if not data.offline and not site.get('offline'):
         raise HTTPException(409, 'O site já está ligado.')
-    same_mode = mode_of(site) == data.mode
-    if data.offline and site.get('offline') and same_mode and (site.get('offline_message') or '') == data.message.strip():
+    from . import devaccess
+    want_dev = data.offline and data.mode == 'soon' and bool(site.get('dev_access') if data.dev is None else data.dev)
+    password = data.dev_password if want_dev and data.dev_password else None
+    if want_dev:
+        if password is not None:
+            try:
+                devaccess.validate_password(password)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        elif not devaccess.configured(site_id):
+            raise HTTPException(400, 'Escolhe a senha do acesso de desenvolvimento deste site.')
+    same_mode = mode_of(site) == data.mode and want_dev == devaccess.wanted(site)
+    if data.offline and site.get('offline') and same_mode and (site.get('offline_message') or '') == data.message.strip() and password is None:
         raise HTTPException(409, 'O site já está assim.')
+    if password is not None:
+        devaccess.set_password(site_id, password)               # senha nova: as sessões abertas com a anterior terminam já
+        store.audit('site.devaccess.password', site_id)
     if data.offline and site.get('offline') and same_mode:
-        # só muda a mensagem: não mexe em processos nem no Nginx
+        # só muda a mensagem (ou a senha): não mexe em processos nem no Nginx
         site['offline_message'] = data.message.strip()[:280]
         store.save_site(site)
         if system.LINUX:
@@ -402,7 +484,7 @@ def site_offline(site_id: str, data: OfflineIn, request: Request):
     from . import deployhistory
     core = _core()
     return deployhistory.queue(core.enqueue, f'site.{site_id}.offline', site_id, data.mode if data.offline else 'online',
-                               lambda log: switch(site_id, data.offline, data.message, log, mode=data.mode), core._actor(request), unique=True)
+                               lambda log: switch(site_id, data.offline, data.message, log, mode=data.mode, dev=want_dev), core._actor(request), unique=True)
 
 
 @router.get('/sites/{site_id}/offline/preview')

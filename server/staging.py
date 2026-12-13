@@ -650,8 +650,10 @@ def promote(slug, log):
     store.save_site(fresh)
     store.execute('DELETE FROM settings WHERE key=?', (f'git:status:site:{site_id}',))
     deploy.prune_releases(base)
-    if fresh.get('offline'):
-        from . import offline
+    from . import offline
+    if fresh.get('offline') and offline.keeps_running(fresh):
+        log('Site em desenvolvimento: a versão nova já está a correr e só quem tem a senha de desenvolvimento a vê.')
+    elif fresh.get('offline'):
         offline.stop_processes(fresh, log)
         log('O site continua desligado: a versão nova entra quando o voltares a ligar.')
     else:

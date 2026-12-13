@@ -296,11 +296,12 @@ class Collector:
         self.tail.forget(self.logs.pop(site_id, []))
 
     def units(self, sites):
-        from . import deploy
+        from . import deploy, devaccess
         found = {}
         for site in sites:
             try:
-                found[site['id']] = [] if site.get('offline') else deploy.units(site)
+                # «Em desenvolvimento» com acesso de desenvolvimento: os processos continuam a correr e contam
+                found[site['id']] = [] if site.get('offline') and not devaccess.wanted(site) else deploy.units(site)
             except Exception:
                 found[site['id']] = []
         return found
@@ -317,7 +318,8 @@ class Collector:
         missing = [u for u, r in readings.items() if r is None]
         if missing:
             readings.update(_systemctl_units(missing))
-        docker = docker_usage() if any(s.get('runtime') == 'docker' and not s.get('offline') for s in sites) else {}
+        from . import devaccess
+        docker = docker_usage() if any(s.get('runtime') == 'docker' and (not s.get('offline') or devaccess.wanted(s)) for s in sites) else {}
         # pedidos lidos dos registos de cada site; um caminho servido por outro projeto (Caminhos, p.ex. /api/tim → a API só
         # interna) conta para esse projeto, que não tem registo próprio
         traffic, logged, routes = {}, set(), route_table(sites)

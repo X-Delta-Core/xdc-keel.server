@@ -21,7 +21,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import accounts, cfaccess, deploy, envfile, mailqueue, privatenet, provenance, store, system, vigil
+from . import accounts, cfaccess, deploy, devaccess, envfile, mailqueue, privatenet, provenance, store, system, vigil
 
 provenance.enforce()  # assinatura do autor em cada ficheiro: sem ela o painel não arranca (ver LICENSE, secção 2e)
 
@@ -365,7 +365,8 @@ async def security(request: Request, call_next):
     peer = request.client.host if request.client else ''
     # atrás de um proxy local o pedido chega de 127.0.0.1 mas não veio pelo túnel SSH. Quem declarou o endereço público em XDC_ORIGIN
     # montou o proxy de propósito (continua a entrar, com login); sem isso, «só por túnel» vale também para o que o proxy traz.
-    proxied = forwarded_peer(request) if path != '/api/gateway/auth' else None
+    # o gateway das APIs e o acesso de desenvolvimento são chamados pelo Nginx desta máquina (com chave própria): nunca «da rede»
+    proxied = forwarded_peer(request) if path != '/api/gateway/auth' and path not in devaccess.PUBLIC_PATHS else None
     if proxied and not is_loopback(proxied) and not os.environ.get('XDC_ORIGIN'):
         peer = proxied
     # o túnel temporário que a aplicação Vigil abriu (com prazo) também conta como acesso autorizado
@@ -390,7 +391,7 @@ async def security(request: Request, call_next):
             return JSONResponse({'detail': TUNNEL_HELP, 'tunnel_required': True}, status_code=403)
         from fastapi.responses import HTMLResponse
         return HTMLResponse(f'<!doctype html><meta charset="utf-8"><title>XDC Control</title><body style="font-family:system-ui;background:#0b0c0f;color:#f2f4f0;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:24px"><h1 style="font-size:22px">Acesso só por túnel SSH</h1><p style="color:#9aa0aa;line-height:1.6">Por segurança, o painel não aceita ligações diretas pela rede.</p><pre style="background:#16181e;padding:14px;border-radius:10px;overflow:auto">ssh -L 8095:127.0.0.1:8095 utilizador@IP-DO-SERVIDOR</pre><p style="color:#9aa0aa">Com o túnel aberto, abre <b>http://127.0.0.1:8095</b> no teu computador.</p></main>', status_code=403)
-    public = path in {'/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/health', '/api/gateway/auth', '/api/branding', '/api/branding/logo', '/api/branding/logo2', '/api/git/oauth/callback'} or path.startswith('/api/hooks/') or path.startswith('/api/mail/v1/') or vigil.is_public(path)
+    public = path in {'/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/health', '/api/gateway/auth', '/api/branding', '/api/branding/logo', '/api/branding/logo2', '/api/git/oauth/callback'} or path in devaccess.PUBLIC_PATHS or path.startswith('/api/hooks/') or path.startswith('/api/mail/v1/') or vigil.is_public(path)
     if path.startswith('/api/') and not public:
         token = request.cookies.get('xdc_session', '')
         sessions = store.query('SELECT * FROM sessions WHERE token=? AND expires>?', (hashlib.sha256(token.encode()).hexdigest(), time.time()))
@@ -405,7 +406,9 @@ async def security(request: Request, call_next):
         if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
             if not hmac.compare_digest(request.headers.get('x-csrf-token', ''), sessions[0]['csrf']):
                 return JSONResponse({'detail': 'Sessão inválida. Atualiza a página.'}, status_code=403)
-    if path.startswith('/api/') and request.method not in {'GET', 'HEAD', 'OPTIONS'} and not path.startswith(('/api/hooks/', '/api/mail/v1/')):
+    # o acesso de desenvolvimento confere a origem ele próprio (tem de ser o domínio do site, não o do painel)
+    if path.startswith('/api/') and request.method not in {'GET', 'HEAD', 'OPTIONS'} and not path.startswith(('/api/hooks/', '/api/mail/v1/')) \
+            and path not in devaccess.PUBLIC_PATHS:
         origin = request.headers.get('origin')
         configured = os.environ.get('XDC_ORIGIN')
         # XDC_ORIGIN pode ter vários endereços separados por vírgula (p.ex. o domínio público e o túnel SSH em http://127.0.0.1:8095)
@@ -1034,8 +1037,9 @@ def delete_site(site_id: str, files: bool = False):
 
     def remove(log):
         deploy.remove(site_id, files, log)
-        from . import offline
+        from . import devaccess, offline
         offline.cleanup(site_id)
+        devaccess.disable(site_id)
         from . import deployhistory, favicons
         favicons.forget(site_id)
         deployhistory.forget(site_id)
@@ -1446,6 +1450,7 @@ from . import adopt, alerts, backupconnect, backups, backupsets, catalog, contai
 from . import cfmanage, cfsecurity, dbhub, discovery, links, netquality, previews, projectdb, siteanalytics, tunnel  # noqa: E402
 from . import heartbeat, localdns, offline, readiness, restoretest  # noqa: E402
 from . import dbproject, pgmigrate, pgserver  # noqa: E402  (PostgreSQL: servidor, bases de projetos, migração MariaDB → PostgreSQL)
+app.include_router(devaccess.router)   # acesso de desenvolvimento aos sites «Em desenvolvimento» (senha por site)
 for module in (pgserver, dbproject, pgmigrate):
     app.include_router(module.router)
 for module in (offline, readiness, localdns, heartbeat, restoretest, netquality, siteanalytics, previews, dbhub, cfmanage, cfsecurity, links, projectdb, tunnel, features, apis, zones, panel, accounts, netsec, adopt, alerts, backups, backupsets, backupconnect, containers, dbexplorer, dbusers, files, fwaccess, hardware, githublink, terminal, ops, routing, snapshots, discovery, catalog):

@@ -1031,9 +1031,12 @@ def deploy(site_id, log):
     store.save_site(site)
     store.execute('DELETE FROM settings WHERE key=?', (f'git:status:site:{site_id}',))
     prune_releases(base)
-    if site.get('offline'):
+    from . import offline
+    if site.get('offline') and offline.keeps_running(site):
+        # «Em desenvolvimento» com acesso de desenvolvimento: a versão nova já corre, só quem tem a senha a vê
+        log('Site em desenvolvimento: a versão nova já está a correr e só quem tem a senha de desenvolvimento a vê.')
+    elif site.get('offline'):
         # publicado enquanto está desligado: a release nova fica pronta, mas o site continua desligado até o voltares a ligar
-        from . import offline
         offline.stop_processes(site, log)
         log('O site continua desligado: a versão nova entra quando o voltares a ligar.')
     else:
@@ -1064,12 +1067,14 @@ def rollback(site_id, log):
         raise RuntimeError('Release anterior inválida.')
     current = (base / 'current').resolve()
     switch(base / 'current', previous)
+    from . import offline
+    stopped = site.get('offline') and not offline.keeps_running(site)
     try:
-        if site.get('offline'):
+        if stopped:
             log('O site está desligado: a release anterior fica ativa quando o voltares a ligar.')
         elif site['runtime'] == 'docker':
             docker_up(site, previous, log)
-        for unit in [] if site.get('offline') else units(site):
+        for unit in [] if stopped else units(site):
             system.run(['systemctl', 'restart', unit])
         system.run(['nginx', '-t'])
         system.run(['systemctl', 'reload', 'nginx'])
