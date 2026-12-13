@@ -881,7 +881,9 @@ Object.assign(ACTIONS, {
     const s = (App.ctx?.state?.site?.id === id ? App.ctx.state.site : null) || (await api('/sites/' + enc, { force: true })).site;
     // sugestão: o comando de uma tarefa agendada que já migra a base de dados deste projeto
     const tasks = await api(`/sites/${enc}/tasks`, { force: true }).catch(() => ({ tasks: [] }));
-    const hint = (tasks.tasks || []).find(t => /migrat|migrate/i.test(t.command + ' ' + t.name) && !t.shell);
+    // só tarefas ativas (uma desligada pode estar desligada de propósito); a que corre mais vezes primeiro (é a que mantém o esquema em dia)
+    const hint = (tasks.tasks || []).filter(t => t.enabled && !t.shell && /migrat|migrate/i.test(t.command + ' ' + t.name))
+      .sort((a, b) => (a.kind === 'interval' ? 0 : 1) - (b.kind === 'interval' ? 0 : 1))[0];
     UI.form({
       title: 'Antes de pôr no ar', eyebrow: id, icon: 'terminal', submitLabel: 'Guardar',
       intro: H.notice('Em cada publicação, depois do build e <b>antes</b> de a versão nova entrar no ar, o painel corre este comando na pasta da versão nova, como o utilizador isolado do projeto e com o <code>shared/.env</code>. Se falhar (código de saída ≠ 0), a publicação pára e a versão anterior continua no ar. Deixa vazio para desligar.', 'info')
