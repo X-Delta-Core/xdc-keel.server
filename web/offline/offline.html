@@ -77,8 +77,19 @@ h1 { font-size: clamp(36px, 6.6vw, 58px); line-height: 1.04; letter-spacing: -.0
 .credit a:hover { color: var(--acc); }
 .credit a:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 4px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* acesso de desenvolvimento: o texto do canto não muda de aspeto; só aceita toques (5 seguidos abrem o formulário) */
-.top #code.tap { pointer-events: auto; cursor: default; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+/* acesso de desenvolvimento: um cadeado pequeno no canto inferior esquerdo, fora do globo (5 cliques abrem o formulário) */
+.lock { position: fixed; z-index: 4; left: max(16px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: 32px; height: 32px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); opacity: .38; cursor: pointer;
+  -webkit-user-select: none; user-select: none; touch-action: manipulation; transition: opacity .25s ease, transform .15s ease, color .25s ease;
+  animation: lock-in 1s ease 1.2s backwards; }
+@keyframes lock-in { from { opacity: 0; } }
+/* ecrãs estreitos: o globo ocupa toda a largura em baixo; o cadeado sobe para o canto superior esquerdo, também fora do globo */
+@media (max-width: 699px) { .lock { bottom: auto; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); } }
+.lock svg { width: 15px; height: 15px; display: block; }
+.lock:hover, .lock:focus-visible { opacity: .85; }
+.lock:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.lock.hit { transform: scale(.84); opacity: .95; color: var(--acc); }
+.lock.counting { color: var(--acc); }
 .dev { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(6,6,11,.42);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: dev-in .18s ease-out; }
 @keyframes dev-in { from { opacity: 0; } }
@@ -125,6 +136,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
   </div>
 </main>
 <footer class="credit fade d3"><xdc-signature class="xdc-sign">Engineering by X Delta Core</xdc-signature></footer>
+<button type="button" class="lock" id="lock" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></button>
 <div class="dev" id="dev" role="dialog" aria-modal="true" aria-labelledby="dev-title" hidden>
   <form class="dev-card" id="dev-form" novalidate>
     <p class="dev-title" id="dev-title"></p>
@@ -139,28 +151,28 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
 (function () {
   'use strict';
   var MODE = { offline: 'offline', denied: 'denied' }[document.body.getAttribute('data-mode')] || 'soon', PREVIEW = __PREVIEW__, LOGO = '__LOGO_SRC__', NAME = '__NAME_JS__', BRAND_V = '__BRAND_V__';
-  var DEV = __DEV__ === true;
+  var DEV = __DEV__ === true, CLICKS = Math.max(1, Math.min(10, (__DEV_CLICKS__) | 0));
   var T = {
     pt: { denied: 'Acesso negado', deniedBadge: 'Área privada', deniedMsg: 'Esta área só está disponível pela rede privada.', soon: 'Site em preparação', offline: 'Site offline', badge: 'Temporariamente indisponível', soonBadge: 'Projeto em desenvolvimento',
           back: 'Estamos de volta', reloading: 'A recarregar…', msg: 'Estamos a fazer melhorias. Esta página atualiza-se sozinha quando o site voltar.',
           soonMsg: 'Este site está a ser preparado. Esta página abre-o sozinha assim que estiver publicado.', building: 'Em desenvolvimento', credit: 'Desenvolvido por',
-          devTitle: 'Acesso restrito', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Senha incorreta.', devEmpty: 'Escreve a senha.', devHttps: 'Só funciona por HTTPS.', devFail: 'Não foi possível entrar. Tenta outra vez.' },
+          devTitle: 'Acesso restrito', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Senha incorreta.', devEmpty: 'Escreve a senha.', devHttps: 'Só funciona por HTTPS.', devFail: 'Não foi possível entrar. Tenta outra vez.', devIn: 'A entrar…' },
     br: { denied: 'Acesso negado', deniedBadge: 'Área privada', deniedMsg: 'Esta área só está disponível pela rede privada.', soon: 'Site em preparação', offline: 'Site fora do ar', badge: 'Temporariamente indisponível', soonBadge: 'Projeto em desenvolvimento',
           back: 'Estamos de volta', reloading: 'Recarregando…', msg: 'Estamos fazendo melhorias. Esta página se atualiza sozinha quando o site voltar.',
           soonMsg: 'Este site está sendo preparado. Esta página abre ele sozinha assim que for publicado.', building: 'Em desenvolvimento', credit: 'Desenvolvido por',
-          devTitle: 'Acesso restrito', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Senha incorreta.', devEmpty: 'Digite a senha.', devHttps: 'Só funciona por HTTPS.', devFail: 'Não foi possível entrar. Tente de novo.' },
+          devTitle: 'Acesso restrito', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Senha incorreta.', devEmpty: 'Digite a senha.', devHttps: 'Só funciona por HTTPS.', devFail: 'Não foi possível entrar. Tente de novo.', devIn: 'Entrando…' },
     en: { denied: 'Access denied', deniedBadge: 'Private area', deniedMsg: 'This area is only available on the private network.', soon: 'Site in preparation', offline: 'Site offline', badge: 'Temporarily unavailable', soonBadge: 'Project in development',
           back: 'We are back', reloading: 'Reloading…', msg: 'We are making improvements. This page refreshes by itself when the site is back.',
           soonMsg: 'This site is being prepared. This page opens it by itself as soon as it is published.', building: 'In development', credit: 'Built by',
-          devTitle: 'Restricted access', devGo: 'Enter', devClose: 'Cancel', devWrong: 'Wrong password.', devEmpty: 'Type the password.', devHttps: 'Only works over HTTPS.', devFail: 'Could not sign in. Try again.' },
+          devTitle: 'Restricted access', devGo: 'Enter', devClose: 'Cancel', devWrong: 'Wrong password.', devEmpty: 'Type the password.', devHttps: 'Only works over HTTPS.', devFail: 'Could not sign in. Try again.', devIn: 'Opening…' },
     es: { denied: 'Acceso denegado', deniedBadge: 'Área privada', deniedMsg: 'Esta área solo está disponible en la red privada.', soon: 'Sitio en preparación', offline: 'Sitio fuera de línea', badge: 'No disponible temporalmente', soonBadge: 'Proyecto en desarrollo',
           back: 'Hemos vuelto', reloading: 'Recargando…', msg: 'Estamos haciendo mejoras. Esta página se actualiza sola cuando el sitio vuelva.',
           soonMsg: 'Este sitio se está preparando. Esta página lo abre sola en cuanto se publique.', building: 'En desarrollo', credit: 'Desarrollado por',
-          devTitle: 'Acceso restringido', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Contraseña incorrecta.', devEmpty: 'Escribe la contraseña.', devHttps: 'Solo funciona por HTTPS.', devFail: 'No se pudo entrar. Inténtalo de nuevo.' },
+          devTitle: 'Acceso restringido', devGo: 'Entrar', devClose: 'Cancelar', devWrong: 'Contraseña incorrecta.', devEmpty: 'Escribe la contraseña.', devHttps: 'Solo funciona por HTTPS.', devFail: 'No se pudo entrar. Inténtalo de nuevo.', devIn: 'Entrando…' },
     fr: { denied: 'Accès refusé', deniedBadge: 'Zone privée', deniedMsg: 'Cette zone n’est accessible que depuis le réseau privé.', soon: 'Site en préparation', offline: 'Site hors ligne', badge: 'Temporairement indisponible', soonBadge: 'Projet en développement',
           back: 'Nous sommes de retour', reloading: 'Rechargement…', msg: 'Nous faisons des améliorations. Cette page se recharge toute seule au retour du site.',
           soonMsg: 'Ce site est en préparation. Cette page l’ouvrira toute seule dès sa publication.', building: 'En développement', credit: 'Conçu par',
-          devTitle: 'Accès restreint', devGo: 'Entrer', devClose: 'Annuler', devWrong: 'Mot de passe incorrect.', devEmpty: 'Saisissez le mot de passe.', devHttps: 'Fonctionne uniquement en HTTPS.', devFail: 'Connexion impossible. Réessayez.' }
+          devTitle: 'Accès restreint', devGo: 'Entrer', devClose: 'Annuler', devWrong: 'Mot de passe incorrect.', devEmpty: 'Saisissez le mot de passe.', devHttps: 'Fonctionne uniquement en HTTPS.', devFail: 'Connexion impossible. Réessayez.', devIn: 'Ouverture…' }
   };
   function $(id) { return document.getElementById(id); }
   var nav = (navigator.language || 'pt').toLowerCase(), lang = nav === 'pt-br' ? 'br' : nav.slice(0, 2), t = T[lang] || T.en;
@@ -180,18 +192,24 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
   }
   render();
 
-  /* acesso de desenvolvimento: nada à vista. Cinco toques seguidos (em menos de 4 s) no texto «Em desenvolvimento» do canto
-     superior direito abrem o formulário. A senha vai só para /__xdc_dev/login deste domínio (HTTPS); o servidor devolve um
-     cookie HttpOnly só para este navegador. Sem o cookie certo, o Nginx continua a servir esta página. */
-  var dev = $('dev'), devForm = $('dev-form'), devPass = $('dev-pass'), devErr = $('dev-err'), devGo = $('dev-go'), code = $('code'), taps = [];
+  /* acesso de desenvolvimento: só um cadeado pequeno no canto inferior esquerdo. Um clique abre o formulário (o painel pode
+     pedir mais cliques seguidos, CLICKS, em menos de 5 s; cada clique acende um pouco mais o cadeado). A senha vai só para /__xdc_dev/login deste domínio
+     (HTTPS); o servidor devolve um cookie HttpOnly só para este navegador e a página segue logo para o site. Sem o cookie
+     certo, o Nginx continua a servir esta página. */
+  var dev = $('dev'), devForm = $('dev-form'), devPass = $('dev-pass'), devErr = $('dev-err'), devGo = $('dev-go'), lock = $('lock'), taps = [], tapReset = 0;
   $('dev-title').textContent = t.devTitle; devGo.textContent = t.devGo; $('dev-close').textContent = t.devClose; $('dev-user').value = host;
-  function devOn(on) { DEV = !!on && MODE === 'soon' && !PREVIEW; code.classList.toggle('tap', DEV); if (!DEV) devHide(); }
-  function devShow() { devErr.textContent = ''; devPass.value = ''; dev.hidden = false; setTimeout(function () { devPass.focus(); }, 30); }
-  function devHide() { dev.hidden = true; devPass.value = ''; devErr.textContent = ''; devGo.disabled = false; }
-  code.addEventListener('click', function () {
+  lock.setAttribute('aria-label', t.devTitle); lock.title = t.devTitle;
+  function devOn(on) { DEV = !!on && MODE === 'soon' && !PREVIEW; lock.hidden = !DEV; if (!DEV) devHide(); }
+  function devShow() { devErr.textContent = ''; devPass.value = ''; devGo.disabled = false; devGo.textContent = t.devGo; dev.hidden = false; setTimeout(function () { devPass.focus(); }, 30); }
+  function devHide() { dev.hidden = true; devPass.value = ''; devErr.textContent = ''; devGo.disabled = false; devGo.textContent = t.devGo; }
+  function lockCount(n) { lock.style.opacity = n ? String(.38 + .55 * n / CLICKS) : ''; lock.classList.toggle('counting', !!n); }
+  lock.addEventListener('click', function () {
     if (!DEV) return;
-    var now = Date.now(); taps = taps.filter(function (x) { return now - x < 4000; }); taps.push(now);
-    if (taps.length >= 5) { taps = []; devShow(); }
+    if (CLICKS <= 1) { devShow(); return; }                                   // por omissão: um clique abre logo
+    var now = Date.now(); taps = taps.filter(function (x) { return now - x < 5000; }); taps.push(now);
+    lock.classList.add('hit'); setTimeout(function () { lock.classList.remove('hit'); }, 140);
+    clearTimeout(tapReset); tapReset = setTimeout(function () { taps = []; lockCount(0); }, 5000);
+    if (taps.length >= CLICKS) { taps = []; lockCount(0); devShow(); } else lockCount(taps.length);
   });
   $('dev-close').addEventListener('click', devHide);
   dev.addEventListener('pointerdown', function (e) { if (e.target === dev) devHide(); });
@@ -205,7 +223,15 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
     fetch('/__xdc_dev/login', { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
                                  headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: value }) })
       .then(function (r) {
-        if (r.ok) { devPass.value = ''; location.replace(location.pathname + location.search + location.hash); return; }
+        if (r.ok) {
+          // senha certa: segue logo para o site. /__xdc_dev/enter é uma navegação nova (não um reload da mesma página) que devolve
+          // 303 para a página onde estava; o navegador pede-a ao Nginx já com o cookie. Se por algum motivo nada mudar, abre-a direto.
+          devPass.value = ''; devGo.textContent = t.devIn; devErr.textContent = '';
+          var to = location.pathname + location.search;
+          location.replace('/__xdc_dev/enter?to=' + encodeURIComponent(to) + location.hash);
+          setTimeout(function () { location.replace(to + location.hash); }, 3500);
+          return;
+        }
         return r.json().catch(function () { return {}; }).then(function (d) {
           devGo.disabled = false; devPass.value = ''; devPass.focus();
           devErr.textContent = r.status === 401 ? t.devWrong : r.status === 429 && d && typeof d.detail === 'string' ? d.detail.slice(0, 160) : r.status === 403 && location.protocol !== 'https:' ? t.devHttps : t.devFail;
@@ -652,7 +678,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
     scene.className = 'on' + (view.drag ? ' grabbing' : onGlobe(e.clientX, e.clientY) ? ' grab' : '');
   });
   addEventListener('pointerdown', function (e) {
-    if (e.target.closest && e.target.closest('button, #logo, a, .dev, #code')) return;
+    if (e.target.closest && e.target.closest('button, #logo, a, .dev, .lock')) return;
     if (onGlobe(e.clientX, e.clientY)) { view.drag = { x: e.clientX, y: e.clientY }; view.vel = 0; scene.className = 'on grabbing'; }
   });
   function release() { if (view.drag) { view.drag = null; scene.className = 'on'; } }
@@ -699,6 +725,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
       MODE = d.mode; MESSAGE = typeof d.message === 'string' ? d.message.trim().slice(0, 280) : MESSAGE; render();
     }
     if (typeof d.dev === 'boolean' && d.dev !== DEV) devOn(d.dev);       // acesso de desenvolvimento ligado/desligado no painel
+    if (typeof d.clicks === 'number' && d.clicks >= 1 && d.clicks <= 10 && d.clicks !== CLICKS) { CLICKS = d.clicks | 0; taps = []; lockCount(0); }
     if (!d.v || d.v === BRAND_V) return;
     BRAND_V = d.v;
     var rootStyle = document.documentElement.style;

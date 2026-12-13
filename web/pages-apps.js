@@ -888,11 +888,12 @@ Object.assign(ACTIONS, {
     const intro = mode => mode === 'online' ? 'Os processos do projeto arrancam e o domínio volta a servir o site.'
       : mode === 'off' ? 'O domínio deixa de responder: não aparece página nenhuma (a ligação fecha sem resposta). Os processos param. A monitorização mostra «Desligado de propósito».'
         : `Quem abrir o domínio vê a página ${mode === 'soon' ? '«Em preparação · Projeto em desenvolvimento»' : '«Offline»'} com a tua marca. ${mode === 'soon' ? 'Os processos param, exceto com o acesso de desenvolvimento ligado.' : 'Os processos param.'} A página não recarrega: abre o site sozinha quando ele voltar. ${preview(mode)}`;
-    const devIntro = '<b>Acesso de desenvolvimento:</b> na página «Em preparação», toca <b>5 vezes seguidas</b> no texto «Em desenvolvimento» do canto superior direito e escreve a senha. Só esse navegador passa a ver o site verdadeiro (sessão de 12 h, termina após 2 h sem uso); os outros visitantes continuam a ver «Em preparação». Só funciona por HTTPS. Para sair: <code>/__xdc_dev/logout</code> no domínio.';
+    const devTime = m => m < 60 ? `${m} min` : `${m / 60} h`;
+    const devIntro = '<b>Acesso de desenvolvimento:</b> na página «Em preparação», clica <b>no cadeado</b> do canto inferior esquerdo (no telemóvel, canto superior esquerdo) e escreve a senha. Podes pedir mais cliques seguidos em «Cliques no cadeado» para o deixar mais escondido. O site abre logo, só nesse navegador; os outros visitantes continuam a ver «Em preparação». Quando acaba o tempo escolhido, a página volta sozinha a «Em preparação». Só funciona por HTTPS. Para sair antes: <code>/__xdc_dev/logout</code> no domínio.';
     UI.form({
       title: 'Estado do site', eyebrow: id, icon: 'power', submitLabel: 'Aplicar',
       intro: `<div data-site-mode-intro>${H.notice(intro(current === 'online' ? 'offline' : current), 'info')}${current === 'soon' && dev.enabled ? H.notice(devIntro, 'info') : ''}</div>`,
-      values: { mode: current === 'online' ? 'offline' : current, message: s.offline_message || '', dev: !!dev.enabled, dev_password: '', end_sessions: false },
+      values: { mode: current === 'online' ? 'offline' : current, message: s.offline_message || '', dev: !!dev.enabled, dev_password: '', dev_minutes: String(dev.minutes || 60), dev_clicks: String(dev.clicks || 1), end_sessions: false },
       fields: [
         { name: 'mode', label: 'Como fica o domínio', type: 'choice', wide: true, options: [
           ...(s.offline ? [{ value: 'online', label: 'No ar', description: 'Volta a servir o site.', icon: 'check-circle', tone: 'ok' }] : []),
@@ -903,6 +904,10 @@ Object.assign(ACTIONS, {
         { name: 'message', label: 'Mensagem (opcional)', type: 'textarea', maxlength: 280, wide: true, placeholder: 'Ex.: Voltamos na segunda-feira. · Lançamento em janeiro.', showIf: d => d.mode === 'offline' || d.mode === 'soon' },
         { name: 'dev', label: 'Acesso de desenvolvimento (com senha)', type: 'switch', wide: true, help: 'O site continua a correr e só quem souber a senha o vê, no navegador onde a escreveu.', showIf: d => d.mode === 'soon' },
         { name: 'dev_password', label: dev.configured ? 'Nova senha de desenvolvimento (opcional)' : 'Senha de desenvolvimento', type: 'password', minlength: 10, maxlength: 200, wide: true, autocomplete: 'new-password', help: devHelp, showIf: d => d.mode === 'soon' && d.dev },
+        { name: 'dev_minutes', label: 'Tempo de acesso depois da senha', type: 'select', wide: true, help: 'Passado este tempo, a página volta sozinha a «Em preparação» e é preciso escrever a senha outra vez.',
+          options: (dev.options || [15, 30, 60, 120, 240, 480, 720]).map(m => ({ value: String(m), label: devTime(m) })), showIf: d => d.mode === 'soon' && d.dev },
+        { name: 'dev_clicks', label: 'Cliques no cadeado para abrir a senha', type: 'select', wide: true, help: 'Um clique é o mais simples (ideal para mostrar o protótipo a um cliente). Mais cliques seguidos deixam o acesso mais escondido.',
+          options: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => ({ value: String(n), label: n === 1 ? '1 clique (abre logo)' : `${n} cliques seguidos` })), showIf: d => d.mode === 'soon' && d.dev },
         ...(open ? [{ name: 'end_sessions', label: `Terminar as ${open} sessão(ões) abertas agora`, type: 'switch', wide: true, showIf: d => d.mode === 'soon' && d.dev }] : []),
       ],
       onChange: (d, h) => { const box = $('[data-site-mode-intro]', h.el); if (box) box.innerHTML = H.notice(intro(d.mode), d.mode === 'online' ? 'info' : 'warning') + (d.mode === 'soon' && d.dev ? H.notice(devIntro, 'info') : ''); },
@@ -912,8 +917,10 @@ Object.assign(ACTIONS, {
         if (wantDev && !dev.configured && password.length < 10) throw new Error('Escolhe uma senha de desenvolvimento com pelo menos 10 caracteres.');
         if (password && password.length < 10) throw new Error('A senha de desenvolvimento precisa de pelo menos 10 caracteres.');
         if (wantDev && v.end_sessions && !password) { const r = await api(`/sites/${enc}/devaccess/sessions`, { method: 'DELETE' }); UI.toast(`${r.ended} sessão(ões) terminada(s).`, { type: 'success' }); }
-        if (v.mode === current && (!withText || (v.message || '') === (s.offline_message || '')) && wantDev === !!dev.enabled && !password) { App.rerender(); return; }
-        const body = v.mode === 'online' ? { offline: false } : { offline: true, mode: v.mode, message: withText ? v.message || '' : '', dev: wantDev, ...(password ? { dev_password: password } : {}) };
+        const minutes = wantDev ? Number(v.dev_minutes) || 60 : null, sameMinutes = !wantDev || minutes === (dev.minutes || 60);
+        const clicks = wantDev ? Number(v.dev_clicks) || 1 : null, sameClicks = !wantDev || clicks === (dev.clicks || 1);
+        if (v.mode === current && (!withText || (v.message || '') === (s.offline_message || '')) && wantDev === !!dev.enabled && !password && sameMinutes && sameClicks) { App.rerender(); return; }
+        const body = v.mode === 'online' ? { offline: false } : { offline: true, mode: v.mode, message: withText ? v.message || '' : '', dev: wantDev, ...(password ? { dev_password: password } : {}), ...(wantDev ? { dev_minutes: minutes, dev_clicks: clicks } : {}) };
         const r = await post(`/sites/${enc}/offline`, body);
         if (r?.job_id) { Jobs.track(r.job_id, (v.mode === 'online' ? 'Ligar ' : SITE_MODES[v.mode] + ' · ') + id); setTimeout(() => Jobs.open(r.job_id), 200); App.refreshSoon(); }
         else { UI.toast('Guardado.', { type: 'success' }); App.rerender(); }

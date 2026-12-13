@@ -4,16 +4,20 @@
 Como funciona
   * Ao pôr um site em «Em desenvolvimento» (Sites e aplicações → Estado do site), o administrador liga o acesso de
     desenvolvimento e escolhe uma senha só para esse site. A senha nunca é guardada: fica o hash scrypt (sal aleatório).
-  * Na página «Em preparação» não há nada à vista. Cinco toques seguidos no texto «Em desenvolvimento» do canto superior
-    direito abrem o formulário. A senha vai por POST (JSON, só HTTPS, Origin igual ao domínio) para `/__xdc_dev/login`,
+  * Na página «Em preparação» só há um cadeado pequeno no canto inferior esquerdo. Um clique nele abre o formulário
+    «Acesso restrito» (no painel pode pedir-se mais cliques seguidos, até 10, para ficar mais escondido). A senha vai por POST (JSON, só HTTPS, Origin igual ao domínio) para `/__xdc_dev/login`,
     que o Nginx passa ao painel por loopback com uma chave secreta que só o Nginx e o painel conhecem
     (`/etc/nginx/xdc-offline/_devkey.inc`, 0600). Sem essa chave o painel responde 404: nem pelo proxy do próprio painel se
     chega a estas rotas.
   * Senha certa: o painel cria uma sessão (token aleatório de 256 bits; só o SHA-256 fica guardado) e devolve o cookie
     `__Host-xdcdev` (Secure, HttpOnly, SameSite=Lax, só este domínio, sem Domain). O acesso é DESTE navegador: quem não tem
     o cookie continua a ver a página «Em preparação», mesmo que outra pessoa já tenha entrado.
-  * Cada pedido com o cookie passa por `auth_request` → o painel confirma a sessão (site, versão da senha, prazo de 12 h,
-    2 h sem uso, o mesmo navegador). Sem cookie o Nginx responde logo 503, sem perguntar nada ao painel.
+    Com a senha certa o navegador vai logo para o site (`/__xdc_dev/enter` → 303 para a página onde estava).
+  * Cada pedido com o cookie passa por `auth_request` → o painel confirma a sessão (site, versão da senha, prazo escolhido
+    no painel — 15 min a 12 h, 1 h por omissão —, 2 h sem uso, o mesmo navegador). Sem cookie o Nginx responde logo 503,
+    sem perguntar nada ao painel.
+  * Quando o prazo acaba, a página aberta volta sozinha à página «Em preparação»: o painel diz ao Nginx quantos segundos
+    faltam e o Nginx manda o cabeçalho `Refresh` com esse tempo; ao recarregar, o cookie já expirou.
   * Mudar a senha, desligar o acesso, sair de «Em desenvolvimento» ou «Terminar sessões» invalida todas as sessões na hora.
   * Tentativas erradas: 5 por IP e 30 por site em 15 minutos; depois fica bloqueado até a janela passar. Cada erro demora
     um pouco mais a responder e fica no registo de auditoria.
@@ -43,12 +47,15 @@ COOKIE = '__Host-xdcdev'
 TOKEN_RE = re.compile(r'(?:^|;)\s*__Host-xdcdev=([A-Za-z0-9_-]{43})\s*(?:;|$)')
 NGINX_COOKIE = r'(^|;)\s*__Host-xdcdev='            # o mesmo teste no Nginx (só «existe o cookie?»; quem valida é o painel)
 SITE_ID = re.compile(r'^[a-z0-9][a-z0-9-]{0,62}$')
-TTL = 12 * 3600                                      # prazo máximo de uma sessão
+MINUTES = (15, 30, 60, 120, 240, 480, 720)          # quanto tempo dura o acesso depois da senha (escolhido no painel)
+DEFAULT_MINUTES = 60
+TTL = max(MINUTES) * 60                              # prazo máximo de uma sessão
 IDLE = 2 * 3600                                      # sem uso durante este tempo, a sessão termina
 MIN_LEN, MAX_LEN = 10, 200
 WINDOW, IP_FAILS, SITE_FAILS = 15 * 60, 5, 30
 KEY_INC = Path('/etc/nginx/xdc-offline/_devkey.inc')
-PUBLIC_PATHS = frozenset({'/api/devaccess/login', '/api/devaccess/check', '/api/devaccess/logout'})
+SAFE_PATH = re.compile(r'/(?![/\\])[^\x00-\x20\\]{0,2000}')   # destino depois de entrar: só um caminho deste domínio
+PUBLIC_PATHS = frozenset({'/api/devaccess/login', '/api/devaccess/check', '/api/devaccess/logout', '/api/devaccess/enter'})
 
 _lock = threading.Lock()
 _ready = set()
@@ -71,7 +78,40 @@ def _db():
             seen REAL, agent TEXT, ip TEXT);
         CREATE INDEX IF NOT EXISTS dev_sessions_site ON dev_sessions(site_id);
         ''')
+        if 'ttl' not in {row[1] for row in db.execute('PRAGMA table_info(dev_access)')}:
+            db.execute('ALTER TABLE dev_access ADD COLUMN ttl INTEGER')
     _ready.add(where)
+
+
+def _minutes(value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_MINUTES
+    return value if value in MINUTES else DEFAULT_MINUTES
+
+
+def ttl_of(access):
+    """Segundos que uma sessão dura neste site."""
+    ttl = (access or {}).get('ttl')
+    return ttl if ttl in {m * 60 for m in MINUTES} else DEFAULT_MINUTES * 60
+
+
+def minutes(site_id):
+    access = _access(site_id, fresh=True)
+    return ttl_of(access) // 60 if access else DEFAULT_MINUTES
+
+
+def set_minutes(site_id, value):
+    """Muda a duração do acesso. As sessões abertas ficam com o prazo novo se for mais curto. Devolve True se mudou."""
+    access = _access(site_id, fresh=True)
+    value = _minutes(value)
+    if not access or ttl_of(access) == value * 60:
+        return False
+    store.execute('UPDATE dev_access SET ttl=? WHERE site_id=?', (value * 60, site_id))
+    store.execute('UPDATE dev_sessions SET expires=MIN(expires, created+?) WHERE site_id=?', (value * 60, site_id))
+    _forget(site_id)
+    return True
 
 
 def _forget(site_id=None):
@@ -111,13 +151,15 @@ def validate_password(password):
         raise ValueError('A senha de desenvolvimento não pode ser só espaços.')
 
 
-def set_password(site_id, password):
-    """Guarda o hash da senha nova. Uma versão nova invalida todas as sessões abertas com a senha anterior."""
+def set_password(site_id, password, minutes_=None):
+    """Guarda o hash da senha nova. Uma versão nova invalida todas as sessões abertas com a senha anterior.
+    `minutes_`: duração do acesso (None mantém a que o site já tinha, ou 1 h)."""
     validate_password(password)
     _db()
+    ttl = _minutes(minutes_) * 60 if minutes_ is not None else ttl_of(_access(site_id, fresh=True))
     salt = secrets.token_hex(16)
-    store.execute('INSERT OR REPLACE INTO dev_access(site_id,salt,hash,ver,updated) VALUES (?,?,?,?,?)',
-                  (site_id, salt, store.password_hash(password, salt), secrets.token_hex(12), time.time()))
+    store.execute('INSERT OR REPLACE INTO dev_access(site_id,salt,hash,ver,updated,ttl) VALUES (?,?,?,?,?,?)',
+                  (site_id, salt, store.password_hash(password, salt), secrets.token_hex(12), time.time(), ttl))
     store.execute('DELETE FROM dev_sessions WHERE site_id=?', (site_id,))
     _forget(site_id)
 
@@ -225,6 +267,15 @@ location = {PREFIX}/logout {{
     proxy_set_header Content-Length "";
 {common}
     proxy_pass {upstream}/logout;
+{headers}
+}}
+location = {PREFIX}/enter {{
+    auth_request off;
+    limit_except GET {{ deny all; }}
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+{common}
+    proxy_pass {upstream}/enter;
 {headers}
 }}
 location = {PREFIX}/check {{
@@ -343,9 +394,12 @@ def check(request: Request):
     if not token or not active(site):
         return _deny_check()
     _db()
-    if not _session(_digest(token), site, _agent(request)):
+    row = _session(_digest(token), site, _agent(request))
+    if not row:
         return _deny_check()
-    return Response(status_code=204, headers={'Cache-Control': 'no-store'})
+    # quantos segundos faltam: o Nginx manda-os no cabeçalho `Refresh` e a página aberta volta sozinha a «Em preparação»
+    left = max(1, math.ceil(row['expires'] - time.time()) + 1)
+    return Response(status_code=204, headers={'Cache-Control': 'no-store', 'X-XDC-Dev-Left': str(left)})
 
 
 class LoginIn(BaseModel):
@@ -376,14 +430,29 @@ def login(data: LoginIn, request: Request):
         store.audit('site.devaccess.fail', f"{site['id']} · {ip}", actor='acesso-dev')
         raise HTTPException(401, 'Senha incorreta.')
     _db()
-    token, now = secrets.token_urlsafe(32), time.time()
+    token, now, ttl = secrets.token_urlsafe(32), time.time(), ttl_of(access)
     store.execute('DELETE FROM dev_sessions WHERE expires<? OR seen<?', (now, now - IDLE))
     store.execute('INSERT INTO dev_sessions(token,site_id,ver,created,expires,seen,agent,ip) VALUES (?,?,?,?,?,?,?,?)',
-                  (_digest(token), site['id'], access['ver'], now, now + TTL, now, _agent(request), ip))
+                  (_digest(token), site['id'], access['ver'], now, now + ttl, now, _agent(request), ip))
+    _forget(site['id'])
     store.audit('site.devaccess.login', f"{site['id']} · {ip}", actor='acesso-dev')
-    response = JSONResponse({'ok': True}, headers={'Cache-Control': 'no-store'})
-    response.set_cookie(COOKIE, token, max_age=TTL, path='/', secure=True, httponly=True, samesite='lax')
+    response = JSONResponse({'ok': True, 'minutes': ttl // 60, 'enter': f'{PREFIX}/enter'}, headers={'Cache-Control': 'no-store'})
+    # o cookie morre no fim do prazo: depois disso o navegador volta a ver a página «Em preparação»
+    response.set_cookie(COOKIE, token, max_age=ttl, path='/', secure=True, httponly=True, samesite='lax')
     return response
+
+
+def safe_target(to):
+    """Para onde ir depois de entrar: só um caminho deste domínio (nunca outro site: `//x`, `/\\x`, `https://x`)."""
+    return to if isinstance(to, str) and SAFE_PATH.fullmatch(to) else '/'
+
+
+@router.get('/devaccess/enter')
+def enter(request: Request, to: str = '/'):
+    """Depois da senha certa a página «Em preparação» vem aqui; o 303 leva o navegador para a página onde estava, já com o cookie.
+    Uma navegação nova (não um reload da mesma página) garante que o navegador pede o site outra vez ao Nginx."""
+    _gateway(request)
+    return RedirectResponse(safe_target(to), status_code=303, headers={'Cache-Control': 'no-store'})
 
 
 @router.api_route('/devaccess/logout', methods=['GET', 'POST'])
@@ -414,8 +483,10 @@ def status(site_id: str):
     sessions = [{'created': r['created'], 'seen': r['seen'], 'expires': min(r['expires'], r['seen'] + IDLE), 'ip': r['ip']}
                 for r in rows if r['ver'] == access['ver']]
     return {'configured': bool(access), 'enabled': wanted(site), 'active': active(site), 'updated': (access or {}).get('updated'),
-            'sessions': sessions, 'trigger': 'Cinco toques no texto «Em desenvolvimento» (canto superior direito da página).',
-            'logout': PREFIX + '/logout', 'ttl_hours': TTL // 3600, 'idle_hours': IDLE // 3600}
+            'sessions': sessions, 'trigger': 'Clicar no cadeado do canto inferior esquerdo da página.',
+            'clicks': site['dev_clicks'] if isinstance(site.get('dev_clicks'), int) and 1 <= site['dev_clicks'] <= 10 else 1,
+            'logout': PREFIX + '/logout', 'minutes': ttl_of(access) // 60 if access else DEFAULT_MINUTES, 'options': list(MINUTES),
+            'idle_hours': IDLE // 3600}
 
 
 @router.delete('/sites/{site_id}/devaccess/sessions')

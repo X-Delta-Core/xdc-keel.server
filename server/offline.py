@@ -109,6 +109,7 @@ def page(site=None, message=None, preview=False, b=None, mode='offline'):
               '__BRAND_V__': payload(b)['v'],
               # acesso de desenvolvimento: só diz à página que o formulário escondido existe (a senha nunca passa por aqui)
               '__DEV__': 'true' if mode == 'soon' and site and not preview and _dev_active(site) else 'false',
+              '__DEV_CLICKS__': str(dev_clicks(site)),
               # por último: o componente partilhado da assinatura X Delta Core, embutido (a página é um ficheiro único)
               '__XDC_SIGNATURE_JS__': SIGNATURE_JS.read_text(encoding='utf-8').replace('</', '<\\/') if SIGNATURE_JS.is_file() else ''}
     out = TEMPLATE.read_text(encoding='utf-8')
@@ -129,7 +130,17 @@ def payload(b=None, site=None):
         data['mode'] = 'soon' if mode_of(site) == 'soon' else 'offline'
         data['message'] = (site.get('offline_message') or '')[:280]
         data['dev'] = data['mode'] == 'soon' and _dev_active(site)
+        data['clicks'] = dev_clicks(site)
     return data
+
+
+CLICKS = range(1, 11)
+
+
+def dev_clicks(site):
+    """Quantos cliques no cadeado abrem o formulário do acesso de desenvolvimento (escolhido no painel; 1 por omissão)."""
+    value = (site or {}).get('dev_clicks')
+    return value if isinstance(value, int) and value in CLICKS else 1
 
 
 def _dev_active(site):
@@ -221,9 +232,13 @@ if ($xdc_offline) {{ return 444; }}
         # Acesso de desenvolvimento: sem o cookie, 503 logo aqui (o painel nem é chamado). Com o cookie, o auth_request pergunta ao
         # painel se a sessão é válida; se não for (401), mostra a mesma página «Em preparação».
         dev_routes = devaccess.nginx_block(site)
-        dev_gate = (f'if ($uri ~ "^{devaccess.PREFIX}/(login|logout|check)$") {{ set $xdc_offline 0; }}\n'
+        dev_gate = (f'if ($uri ~ "^{devaccess.PREFIX}/(login|logout|check|enter)$") {{ set $xdc_offline 0; }}\n'
                     f'if ($http_cookie ~ "{devaccess.NGINX_COOKIE}") {{ set $xdc_offline 0; }}\n')
-        dev_auth = f'auth_request {devaccess.PREFIX}/check;\n'
+        # o painel diz quantos segundos faltam; o cabeçalho Refresh faz a página aberta recarregar no fim do prazo (e aí, sem
+        # sessão, aparece outra vez «Em preparação»). Vazio (sem sessão) o Nginx não manda o cabeçalho.
+        dev_auth = (f'auth_request {devaccess.PREFIX}/check;\n'
+                    'auth_request_set $xdc_dev_left $upstream_http_x_xdc_dev_left;\n'
+                    'add_header Refresh $xdc_dev_left always;\n')
         dev_error = f'error_page 401 =503 /{PAGE};\n'
     else:
         dev_routes = dev_gate = dev_auth = dev_error = ''
@@ -358,7 +373,7 @@ SAID = {'offline': ('Página «Offline» criada com a marca do painel.', 'Nginx:
 
 PROCESSES = ('node', 'python', 'app', 'docker')
 DEV_SAID = ('Acesso de desenvolvimento ligado: só quem souber a senha deste site vê o site verdadeiro, e só no navegador onde a '
-            'escreveu. Para abrir o formulário: cinco toques no texto «Em desenvolvimento» (canto superior direito da página).')
+            'escreveu. Para abrir o formulário: clicar no cadeado do canto inferior esquerdo da página.')
 
 
 def switch(site_id, on, message, log=print, mode='offline', dev=None):
@@ -443,6 +458,8 @@ class OfflineIn(BaseModel):
     # acesso de desenvolvimento (só em «Em desenvolvimento»): None mantém; a senha só é precisa da primeira vez ou para a trocar
     dev: bool | None = None
     dev_password: str | None = Field(None, max_length=200)
+    dev_minutes: int | None = Field(None, ge=1, le=1440)     # quanto tempo dura o acesso depois da senha (15 min a 12 h)
+    dev_clicks: int | None = Field(None, ge=1, le=10)        # cliques no cadeado para abrir o formulário (1 = um clique)
 
 
 @router.post('/sites/{site_id}/offline')
@@ -467,12 +484,25 @@ def site_offline(site_id: str, data: OfflineIn, request: Request):
                 raise HTTPException(400, str(exc))
         elif not devaccess.configured(site_id):
             raise HTTPException(400, 'Escolhe a senha do acesso de desenvolvimento deste site.')
+        if data.dev_minutes is not None and data.dev_minutes not in devaccess.MINUTES:
+            raise HTTPException(400, 'Duração do acesso inválida.')
+    minutes = data.dev_minutes if want_dev and data.dev_minutes is not None else None
+    new_minutes = minutes is not None and password is None and devaccess.configured(site_id) and devaccess.minutes(site_id) != minutes
+    new_clicks = want_dev and data.dev_clicks is not None and data.dev_clicks != dev_clicks(site)
     same_mode = mode_of(site) == data.mode and want_dev == devaccess.wanted(site)
-    if data.offline and site.get('offline') and same_mode and (site.get('offline_message') or '') == data.message.strip() and password is None:
+    if data.offline and site.get('offline') and same_mode and (site.get('offline_message') or '') == data.message.strip() \
+            and password is None and not new_minutes and not new_clicks:
         raise HTTPException(409, 'O site já está assim.')
+    if new_clicks:
+        site['dev_clicks'] = data.dev_clicks
+        store.save_site(site)                                   # a página (re)escrita a seguir já abre com este número de cliques
+        store.audit('site.devaccess.clicks', f'{site_id} · {data.dev_clicks}')
     if password is not None:
-        devaccess.set_password(site_id, password)               # senha nova: as sessões abertas com a anterior terminam já
+        devaccess.set_password(site_id, password, minutes)      # senha nova: as sessões abertas com a anterior terminam já
         store.audit('site.devaccess.password', site_id)
+    elif new_minutes:
+        devaccess.set_minutes(site_id, minutes)
+        store.audit('site.devaccess.minutes', f'{site_id} · {minutes} min')
     if data.offline and site.get('offline') and same_mode:
         # só muda a mensagem (ou a senha): não mexe em processos nem no Nginx
         site['offline_message'] = data.message.strip()[:280]

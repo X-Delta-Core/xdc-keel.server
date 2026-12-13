@@ -122,6 +122,37 @@ class DevAccessTests(unittest.TestCase):
         self.assertTrue(status['configured'] and status['active'])
         self.assertNotIn('hash', str(status))
 
+    def test_after_the_password_the_browser_goes_straight_to_the_site(self):
+        r = self.login()
+        self.assertEqual(r.json()['enter'], '/__xdc_dev/enter')
+        go = lambda to: self.client.get('/api/devaccess/enter', params={'to': to}, headers=gateway(), follow_redirects=False)
+        r = go('/produtos?id=3')
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers['location'], '/produtos?id=3')
+        for evil in ('//atacante.test', '/\\atacante.test', 'https://atacante.test', '/x\ny', ''):
+            self.assertEqual(go(evil).headers['location'], '/', evil)                          # nunca para outro site
+        self.assertEqual(self.client.get('/api/devaccess/enter', params={'to': '/'}).status_code, 404)    # só pelo Nginx
+
+    def test_access_ends_after_the_chosen_time(self):
+        self.assertEqual(devaccess.minutes(SITE['id']), 60)                                   # 1 h por omissão
+        r = self.login()
+        self.assertIn('max-age=3600', r.headers['set-cookie'].lower())                         # o cookie morre no fim do prazo
+        token = self.token(r)
+        left = int(self.check(f'__Host-xdcdev={token}').headers['x-xdc-dev-left'])          # o Nginx manda Refresh com isto
+        self.assertTrue(3590 <= left <= 3602, left)
+        self.assertTrue(devaccess.set_minutes(SITE['id'], 15))                                # encurtar também encurta as sessões abertas
+        left = int(self.check(f'__Host-xdcdev={token}').headers['x-xdc-dev-left'])
+        self.assertTrue(890 <= left <= 902, left)
+        self.assertIn('max-age=900', self.login().headers['set-cookie'].lower())
+        store.execute('UPDATE dev_sessions SET expires=? WHERE site_id=?', (1, SITE['id']))   # prazo passou
+        devaccess._forget()
+        self.assertEqual(self.check(f'__Host-xdcdev={token}').status_code, 401)
+        devaccess.set_password(SITE['id'], PASSWORD, 240)
+        self.assertEqual(devaccess.minutes(SITE['id']), 240)
+        devaccess.set_password(SITE['id'], PASSWORD)                                          # trocar a senha mantém o tempo
+        self.assertEqual(devaccess.minutes(SITE['id']), 240)
+        self.assertFalse(devaccess.set_minutes(SITE['id'], 240))
+
     def test_password_rules(self):
         for bad in ('curta', ' ' * 12, 'x' * 201):
             with self.assertRaises(ValueError):
@@ -135,6 +166,10 @@ class NginxAndPageTests(unittest.TestCase):
         self.assertIn('auth_request /__xdc_dev/check;', text)
         self.assertIn('error_page 401 =503 /__xdc_offline.html;', text)
         self.assertIn('location = /__xdc_dev/login', text)
+        self.assertIn('location = /__xdc_dev/enter', text)
+        self.assertIn('(login|logout|check|enter)', text)
+        self.assertIn('auth_request_set $xdc_dev_left $upstream_http_x_xdc_dev_left;', text)
+        self.assertIn('add_header Refresh $xdc_dev_left always;', text)                       # a página volta a «Em preparação» no fim
         self.assertIn('limit_except POST', text)
         self.assertIn('proxy_pass_request_headers off;', text)                                # nada do visitante chega ao painel
         self.assertIn('include /etc/nginx/xdc-offline/_devkey.inc;', text)
@@ -151,11 +186,40 @@ class NginxAndPageTests(unittest.TestCase):
         brand = {'name': 'Loja', 'logo': None, 'secondary': False, 'wordmark': None, 'joined': False, 'icon': None, 'favicon': None,
                  'accent': '#6c47ff', 'accent2': '#b14fe0'}
         with mock.patch.object(offline, '_dev_active', return_value=True):
-            self.assertIn('var DEV = true === true;', offline.page(SITE, b=brand, mode='soon'))
-            self.assertIn('var DEV = false === true;', offline.page(SITE, b=brand, mode='soon', preview=True))
-            self.assertIn('var DEV = false === true;', offline.page(SITE, b=brand, mode='offline'))
+            self.assertIn('var DEV = true === true,', offline.page(SITE, b=brand, mode='soon'))
+            self.assertIn('var DEV = false === true,', offline.page(SITE, b=brand, mode='soon', preview=True))
+            self.assertIn('var DEV = false === true,', offline.page(SITE, b=brand, mode='offline'))
             self.assertTrue(offline.payload(brand, SITE)['dev'])
         self.assertNotIn(PASSWORD, offline.page(SITE, b=brand, mode='soon'))
+        html = offline.page(SITE, b=brand, mode='soon')
+        self.assertIn('id="lock"', html)                                                      # o cadeado do canto inferior esquerdo
+        self.assertIn("'/__xdc_dev/enter?to='", html)                                          # senha certa: segue logo para o site
+        self.assertNotIn("code.classList.toggle('tap'", html)                                  # já não é o texto de cima
+        self.assertIn('(1) | 0', html)                                                          # por omissão: um clique abre
+        self.assertEqual(offline.dev_clicks(SITE), 1)
+        self.assertEqual(offline.dev_clicks({**SITE, 'dev_clicks': 5}), 5)
+        self.assertEqual(offline.dev_clicks({**SITE, 'dev_clicks': 99}), 1)                    # valor estranho: volta a 1
+        with mock.patch.object(offline, '_dev_active', return_value=True):
+            self.assertIn('(3) | 0', offline.page({**SITE, 'dev_clicks': 3}, b=brand, mode='soon'))
+            self.assertEqual(offline.payload(brand, {**SITE, 'dev_clicks': 3})['clicks'], 3)   # páginas abertas mudam sozinhas
+
+    def test_panel_saves_the_number_of_clicks(self):
+        s = test_panel.shared_session()
+        store.save_site(dict(SITE))
+        devaccess.set_password(SITE['id'], PASSWORD)
+        try:
+            with mock.patch.object(offline, 'prepare'):
+                r = s['client'].post(f"/api/sites/{SITE['id']}/offline", json={'offline': True, 'mode': 'soon', 'dev': True, 'dev_clicks': 4},
+                                     headers={'x-csrf-token': s['csrf']})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(store.site(SITE['id'])['dev_clicks'], 4)
+            self.assertEqual(s['client'].get(f"/api/sites/{SITE['id']}/devaccess").json()['clicks'], 4)
+            r = s['client'].post(f"/api/sites/{SITE['id']}/offline", json={'offline': True, 'mode': 'soon', 'dev': True, 'dev_clicks': 11},
+                                 headers={'x-csrf-token': s['csrf']})
+            self.assertEqual(r.status_code, 422)                                               # 1 a 10
+        finally:
+            devaccess.disable(SITE['id'])
+            store.execute('DELETE FROM sites WHERE id=?', (SITE['id'],))
 
 
 if __name__ == '__main__':
