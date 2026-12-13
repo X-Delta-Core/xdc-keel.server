@@ -643,7 +643,9 @@ const SiteTabs = {
       + `<div class="git-compare"><div><span class="hud-label">Publicado</span>${s.commit ? `<div class="commit-line">${icon('commit')}<code>${esc(s.commit.slice(0, 7))}</code><span class="truncate">${esc(ci?.message || '—')}</span></div><small class="muted">${esc(ci?.author || '')} · ${s.deployed_at ? 'publicado ' + fmt.ago(s.deployed_at) : ''}</small>` : '<p class="muted">Ainda sem publicação.</p>'}</div>${icon('arrow-right')}<div><span class="hud-label">GitHub · ${esc(s.branch)}</span>${g.remote ? `<div class="commit-line">${icon('commit')}<code>${esc(g.remote.sha.slice(0, 7))}</code><span class="truncate">${esc(g.remote.message)}</span></div><small class="muted">${esc(g.remote.author || '')} · ${commitAgo(g.remote)}</small>` : '<p class="muted">—</p>'}</div></div>`
       + (g.behind ? `${H.notice(`<strong>${cmp?.ahead_by || 'Novos'} commit(s) por publicar</strong>${cmp ? ` · ${cmp.files} ficheiro(s) alterados` : ''}.`, '', 'download')}${cmp?.commits?.length ? `<div class="changelog">${cmp.commits.map(c => `<div class="commit-row">${icon('commit')}<code>${esc(c.sha.slice(0, 7))}</code><span class="grow2 truncate">${esc(c.message)}</span><small class="muted">${esc(c.author || '')} · ${commitAgo(c)}</small></div>`).join('')}</div>` : ''}` : g.remote && s.commit ? H.notice('A release publicada corresponde ao último commit da branch.', 'success') : '')
       + `<small class="faint">Verificado ${g.checked ? fmt.ago(g.checked) : '—'} · o painel verifica automaticamente a cada 10 minutos.</small></div></section>`
-      + `<section class="panel side-col pad stack"><h2>Atualização automática</h2><div class="kv-list"><div><span>Publicar quando houver commits novos</span>${switchBtn(!!s.auto_deploy, 'site-auto', `data-id="${esc(s.id)}"`)}</div><div><span>Webhook GitHub (instantâneo)</span>${data.webhook_enabled ? badge('ok', 'Ativo') : badge('mute', 'Desligado')}</div></div>${H.btn(data.webhook_enabled ? 'Rodar segredo do webhook' : 'Configurar webhook', 'webhook', 'git', 'sm', `data-id="${esc(s.id)}"`)}<h2 class="mt">Pipeline</h2>${['Clonar ' + s.branch + ' (utilizador isolado)', s.build === 'npm' ? 'npm ci + npm run build' : s.runtime === 'node' ? 'npm ci --omit=dev' : 'Sem build', 'Ligar shared/.env', 'Trocar link current (sem downtime)', s.runtime === 'node' ? 'Health check + reiniciar serviço' : 'Recarregar Nginx', 'Manter as 3 últimas releases'].map((t, i) => `<div class="plan-step done"><b>${i + 1}</b><div><strong>${esc(t)}</strong></div></div>`).join('')}</section></div>`
+      + `<section class="panel side-col pad stack"><h2>Atualização automática</h2><div class="kv-list"><div><span>Publicar quando houver commits novos</span>${switchBtn(!!s.auto_deploy, 'site-auto', `data-id="${esc(s.id)}"`)}</div><div><span>Webhook GitHub (instantâneo)</span>${data.webhook_enabled ? badge('ok', 'Ativo') : badge('mute', 'Desligado')}</div></div>${H.btn(data.webhook_enabled ? 'Rodar segredo do webhook' : 'Configurar webhook', 'webhook', 'git', 'sm', `data-id="${esc(s.id)}"`)}`
+      + (s.runtime === 'static' ? '' : `<h2 class="mt">Antes de pôr no ar</h2><p class="muted">${s.release_command ? `Em cada publicação corre <code>${esc(s.release_command)}</code> na versão nova, antes de ela entrar no ar. Se falhar, a versão anterior continua no ar.` : 'Nenhum comando. Se a aplicação usa uma base de dados com migrações, corre-as aqui: assim a versão nova nunca arranca com o esquema antigo (erros 500 até a migração correr).'}</p>${H.btn(s.release_command ? 'Alterar comando' : 'Definir comando', 'site-release-cmd', 'terminal', 'sm', `data-id="${esc(s.id)}"`)}`)
+      + `<h2 class="mt">Pipeline</h2>${['Clonar ' + s.branch + ' (utilizador isolado)', s.build === 'npm' ? 'npm ci + npm run build' : s.runtime === 'node' ? 'npm ci --omit=dev' : 'Sem build', 'Ligar shared/.env', ...(s.release_command ? ['Correr ' + s.release_command + ' (falha = não publica)'] : []), 'Trocar link current (sem downtime)', s.runtime === 'node' ? 'Health check + reiniciar serviço' : 'Recarregar Nginx', 'Manter as 3 últimas releases'].map((t, i) => `<div class="plan-step done"><b>${i + 1}</b><div><strong>${esc(t)}</strong></div></div>`).join('')}</section></div>`
       + await DeployHistory.section(s, ctx);
   },
   async analytics(s, data, ctx) {
@@ -873,6 +875,29 @@ Object.assign(ACTIONS, {
   'site-period': el => { const s = App.ctx?.state?.site; if (s) App.go(`sites/${s.id}?tab=analytics&h=${el.dataset.hours}`); },
   'site-git-check': async el => { el.classList.add('is-busy'); try { await api(`/sites/${el.dataset.id}/git?force=true`, { force: true }); Notify.poll(true); App.rerender(); } finally { el.classList.remove('is-busy'); } },
   'site-auto': async el => { const { site: s } = await api('/sites/' + el.dataset.id, { force: true }); await patch('/sites/' + s.id, { name: s.name, repository: s.repository, branch: s.branch, build: s.build, credential: s.credential || null, auto_deploy: !el.classList.contains('on') }); UI.toast('Preferência guardada.', { type: 'success' }); App.rerender(); },
+  // Comando de publicação: corre na versão nova antes de ela entrar no ar (migrações da base de dados)
+  'site-release-cmd': async el => {
+    const id = el.dataset.id, enc = encodeURIComponent(id);
+    const s = (App.ctx?.state?.site?.id === id ? App.ctx.state.site : null) || (await api('/sites/' + enc, { force: true })).site;
+    // sugestão: o comando de uma tarefa agendada que já migra a base de dados deste projeto
+    const tasks = await api(`/sites/${enc}/tasks`, { force: true }).catch(() => ({ tasks: [] }));
+    const hint = (tasks.tasks || []).find(t => /migrat|migrate/i.test(t.command + ' ' + t.name) && !t.shell);
+    UI.form({
+      title: 'Antes de pôr no ar', eyebrow: id, icon: 'terminal', submitLabel: 'Guardar',
+      intro: H.notice('Em cada publicação, depois do build e <b>antes</b> de a versão nova entrar no ar, o painel corre este comando na pasta da versão nova, como o utilizador isolado do projeto e com o <code>shared/.env</code>. Se falhar (código de saída ≠ 0), a publicação pára e a versão anterior continua no ar. Deixa vazio para desligar.', 'info')
+        + (hint && hint.command !== s.release_command ? H.notice(`Sugestão: a tarefa «${esc(hint.name)}» já corre <code>${esc(hint.command)}</code>. Usa o mesmo comando aqui para a migração acontecer em cada publicação.`, 'success') : ''),
+      values: { command: s.release_command || (hint ? hint.command : ''), timeout: String(s.release_timeout || 300) },
+      fields: [
+        { name: 'command', label: 'Comando', mono: true, wide: true, maxlength: 400, placeholder: 'dotnet .xdc/api/Xdc.Api.dll migrate default', help: 'Programa e argumentos simples, como o comando de arranque. Ex.: php artisan migrate --force · npx prisma migrate deploy.' },
+        { name: 'timeout', label: 'Tempo máximo', type: 'select', wide: true, options: [[60, '1 min'], [300, '5 min'], [600, '10 min'], [1800, '30 min'], [3600, '1 h']].map(([v, l]) => ({ value: String(v), label: l })) },
+      ],
+      async onSubmit(v) {
+        await post(`/sites/${enc}/release-command`, { command: (v.command || '').trim(), timeout: Number(v.timeout) || 300 });
+        UI.toast((v.command || '').trim() ? 'Guardado: corre em cada publicação, antes de a versão nova entrar no ar.' : 'Comando de publicação desligado.', { type: 'success' });
+        App.rerender();
+      },
+    });
+  },
   // Estado do site: no ar, «Offline» (página com mensagem), «Em desenvolvimento» (página «Em preparação») ou desligado por completo
   'site-offline': async el => {
     const id = el.dataset.id, enc = encodeURIComponent(id);

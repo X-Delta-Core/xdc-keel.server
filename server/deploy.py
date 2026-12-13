@@ -962,6 +962,49 @@ def docker_up(site, release, log):
     log(docker_compose(site, release, 'up', '-d', '--build', '--remove-orphans'))
 
 
+RELEASE_TIMEOUT = (30, 3600)
+
+
+def release_command_args(site, release, timeout):
+    """Comando de publicação como uma unidade systemd temporária: o mesmo isolamento das tarefas agendadas (utilizador do projeto,
+    shared/.env por EnvironmentFile — os segredos nunca aparecem na linha de comando —, ProtectSystem, PrivateTmp), mas na pasta da
+    versão NOVA. `--wait --pipe` devolve o código de saída e a saída do comando."""
+    base, user = site_path(site).as_posix(), user_for(site)
+    release = Path(release).as_posix()
+    home = Path(user_home(user) or base).as_posix()
+    path = ':'.join([f'{release}/.venv/bin', f'{release}/node_modules/.bin', f'{release}/vendor/bin',
+                     '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'])
+    props = [f'User={user}', f'Group={user}', f'WorkingDirectory={release}', f'Environment=HOME={home}', f'Environment=PATH={path}',
+             'Environment=DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1', 'Environment=XDC_RELEASE=1', f'EnvironmentFile=-{base}/shared/.env',
+             'NoNewPrivileges=true', 'PrivateTmp=true', 'ProtectSystem=strict', 'ProtectHome=true', f'ReadWritePaths={base} {home}',
+             f'RuntimeMaxSec={timeout}', 'Nice=5']
+    return ['systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--service-type=exec',
+            f"--unit=xdc-release-{site['id']}-{time.time_ns() // 1_000_000}", *[x for p in props for x in ('-p', p)],
+            '--', '/bin/sh', '-c', 'exec ' + site['release_command'].strip()]
+
+
+def run_release_command(site, release, log):
+    """Comando de publicação (p.ex. as migrações da base de dados): corre na versão nova DEPOIS do build e ANTES de ela entrar no ar.
+    Sem isto, uma versão que precisa de colunas novas arrancava com o esquema antigo e respondia 500 até a migração correr.
+    Se falhar, a publicação pára aqui e a versão anterior continua no ar, sem tocar em nada."""
+    command = (site.get('release_command') or '').strip()
+    if not command:
+        return
+    if not START_COMMAND.fullmatch(command):
+        raise RuntimeError('Comando de publicação inválido: só programa e argumentos simples. Corrige-o em Git e deploys → Antes de pôr no ar.')
+    timeout = max(RELEASE_TIMEOUT[0], min(RELEASE_TIMEOUT[1], int(site.get('release_timeout') or 300)))
+    log(f'A correr o comando de publicação na versão nova (antes de a pôr no ar): {command}')
+    started = time.time()
+    try:
+        output = system.run(release_command_args(site, release, timeout), timeout=timeout + 30)
+    except Exception as exc:
+        raise RuntimeError('O comando de publicação falhou: a versão nova NÃO entrou no ar e a anterior continua a funcionar.\n'
+                           + str(exc)[-4000:]) from None
+    if output.strip():
+        log(output.strip()[-4000:])
+    log(f'✓ Comando de publicação concluído em {time.time() - started:.1f} s.')
+
+
 def switch(link, release):
     temporary = link.parent / '.current-next'
     temporary.unlink(missing_ok=True)
@@ -994,6 +1037,7 @@ def deploy(site_id, log):
     if not public.is_dir() or not public.resolve().is_relative_to(release.resolve()):
         raise RuntimeError(f"O diretório público «{site['public_dir']}» não existe ou sai da release. Confirma a pasta gerada pelo build.")
     previous = (base / 'current').resolve() if (base / 'current').exists() else None
+    run_release_command(site, release, log)        # migrações e afins: antes de a versão nova entrar no ar (falha = nada muda)
     try:
         switch(base / 'current', release)
         if site['runtime'] == 'docker':

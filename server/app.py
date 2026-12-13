@@ -1272,6 +1272,29 @@ def update_site(site_id: str, data: SiteUpdate):
     return site
 
 
+class ReleaseCommandIn(BaseModel):
+    command: str = Field('', max_length=400)
+    timeout: int = Field(300, ge=deploy.RELEASE_TIMEOUT[0], le=deploy.RELEASE_TIMEOUT[1])
+
+
+@app.post('/api/sites/{site_id}/release-command')
+def site_release_command(site_id: str, data: ReleaseCommandIn):
+    """Comando de publicação: corre na versão nova antes de ela entrar no ar (migrações). Vazio desliga."""
+    command = data.command.strip()
+    if command and not deploy.START_COMMAND.fullmatch(command):
+        raise HTTPException(400, 'Comando inválido: só programa e argumentos simples (letras, números e . / _ - : = $ @ ,), até 12 argumentos.')
+    with operation_lock:
+        site = store.site(site_id)
+        if not site:
+            raise HTTPException(404, 'Site não encontrado.')
+        if site.get('runtime') == 'static':
+            raise HTTPException(400, 'Sites estáticos não têm processo nem base de dados: não há nada para correr antes de publicar.')
+        site['release_command'], site['release_timeout'] = command, data.timeout
+        store.save_site(site)
+    store.audit('site.release_command', f"{site_id} · {command or 'desligado'}")
+    return {'ok': True, 'release_command': command, 'release_timeout': data.timeout}
+
+
 class SiteEnvironment(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)
     mode: str = Field(default='replace', pattern=r'^(replace|merge)$')
