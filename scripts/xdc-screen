@@ -138,19 +138,21 @@ kiosk_run() {
     blank_cursor
     export WLR_RENDERER_ALLOW_SOFTWARE=1 MOZ_ENABLE_WAYLAND=1 XCURSOR_SIZE=1 XCURSOR_THEME=xdc-blank "XCURSOR_PATH=${HOME:-$KIOSK_HOME}/.icons"
     cage -s -- /usr/local/bin/xdc-screen browser-loop &
-    local pid=$! age used over=0 limit=${XDC_KIOSK_MAX_MB:-1200}
+    CAGE_PID=$!
+    local age used p over=0 limit=${XDC_KIOSK_MAX_MB:-1200}
     # Paragem limpa (systemctl stop/restart): com PAMName=login o cage, o ciclo do navegador e o Chromium ficam numa sessão de utilizador, fora do
     # cgroup do serviço, e o SIGTERM só chega a este bash. Fecha-se primeiro o ciclo do navegador e o navegador, depois o cage, e sai-se logo.
-    trap 'pkill -TERM -P "$pid" 2>/dev/null; restart_browser; pkill -TERM -u "$(id -u)" -x 'chromium|chromium-browse|chrome|google-chrome' 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 0' TERM INT
+    # (uma função e não uma cadeia entre aspas: as aspas do padrão do «pkill» partiam o trap em vários comandos e o ecrã nunca arrancava)
+    trap kiosk_stop TERM INT
     # Vigia: a página pede dados de 2 em 2 s. Se deixar de pedir (navegador bloqueado), reinicia-se só o navegador.
     # Os «sleep» correm em segundo plano com «wait»: um sleep em primeiro plano adiava o trap até acabar (o bash só corre o trap entre comandos).
     set +e      # a partir daqui nada do vigia pode terminar o serviço
     sleep 90 & wait $!
-    while kill -0 "$pid" 2>/dev/null; do
+    while kill -0 "$CAGE_PID" 2>/dev/null; do
         # Memória real do navegador (PSS: sem contar duas vezes o que os processos partilham). Só reinicia depois de DUAS medições seguidas acima do limite
         # (o Chromium tem picos curtos); 0 desliga o limite.
         # (o vigia nunca pode derrubar o ecrã: com «set -e» e «pipefail» um ficheiro que desaparece a meio fazia sair o serviço ao fim de 90 s)
-        used=$({ for pid in $(pgrep -u "$(id -u)" 2>/dev/null); do cat "/proc/$pid/smaps_rollup" 2>/dev/null || true; done; } | awk '/^Pss:/ {s += $2} END {print int(s / 1024)}') || used=0
+        used=$({ for p in $(pgrep -u "$(id -u)" 2>/dev/null); do cat "/proc/$p/smaps_rollup" 2>/dev/null || true; done; } | awk '/^Pss:/ {s += $2} END {print int(s / 1024)}') || used=0
         used=${used:-0}
         if [[ $limit -gt 0 && ${used:-0} -gt $limit ]]; then over=$((over + 1)); else over=0; fi
         if (( over >= 2 )); then
@@ -163,7 +165,18 @@ kiosk_run() {
         fi
         sleep 20 & wait $!
     done
-    wait "$pid"
+    wait "$CAGE_PID"
+}
+
+# Chamada pelo trap de «kiosk_run» (SIGTERM/SIGINT): fecha o ciclo do navegador, o navegador e o cage, e sai logo.
+kiosk_stop() {
+    set +e
+    pkill -TERM -P "$CAGE_PID" 2>/dev/null
+    restart_browser
+    pkill -TERM -u "$(id -u)" -x 'chromium|chromium-browse|chrome|google-chrome' 2>/dev/null
+    kill "$CAGE_PID" 2>/dev/null
+    wait "$CAGE_PID" 2>/dev/null
+    exit 0
 }
 
 data_memory() {  # limite de memória do serviço de dados, proporcional à RAM do servidor: "alto máximo" em MB

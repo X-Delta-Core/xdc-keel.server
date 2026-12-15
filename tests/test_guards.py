@@ -57,10 +57,38 @@ class KioskShutdownTests(unittest.TestCase):
         start = text.index('kiosk_run() {')
         return text[start:text.index('\n}\n', start)]
 
-    def test_trap_closes_browser_and_exits(self):
+    def text(self):
+        return (ROOT / 'scripts' / 'xdc-screen').read_text(encoding='utf-8')
+
+    def test_trap_is_one_plain_command(self):
+        """O trap é só «trap kiosk_stop TERM INT». Com aspas dentro de aspas (como já aconteceu) o bash lia um pipeline, o serviço
+        morria ao arrancar e o monitor ficava sem ecrã."""
+        import shlex
         trap = next(l for l in self.body().splitlines() if l.strip().startswith('trap '))
-        for needle in ('restart_browser', 'pkill', 'kill "$pid"', 'wait "$pid"', 'exit 0'):
-            self.assertIn(needle, trap)
+        self.assertEqual(shlex.split(trap), ['trap', 'kiosk_stop', 'TERM', 'INT'])
+
+    def test_stop_function_closes_browser_and_exits(self):
+        text = self.text()
+        start = text.index('kiosk_stop() {')
+        body = text[start:text.index('\n}\n', start)]
+        for needle in ('restart_browser', 'pkill', 'kill "$CAGE_PID"', 'wait "$CAGE_PID"', 'exit 0'):
+            self.assertIn(needle, body)
+        for line in body.splitlines():
+            if 'pkill' in line or 'kill ' in line:
+                self.assertEqual(line.count("'") % 2, 0, line)
+
+    def test_watchdog_never_overwrites_the_cage_pid(self):
+        body = self.body()
+        self.assertNotRegex(body, r'for pid in')
+        self.assertIn('CAGE_PID=$!', body)
+
+    def test_bash_accepts_the_script(self):
+        import shutil, subprocess
+        bash = shutil.which('bash')
+        if not bash:
+            self.skipTest('sem bash neste sistema')
+        done = subprocess.run([bash, '-n', str(ROOT / 'scripts' / 'xdc-screen')], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_no_foreground_sleep_after_the_cage_starts(self):
         lines = self.body().splitlines()
