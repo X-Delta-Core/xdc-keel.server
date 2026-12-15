@@ -2,7 +2,7 @@
 """DNS local: um resolvedor `unbound` só para este servidor (127.0.0.1 e ::1), com DNSSEC e cache.
 
 Porquê: o servidor perguntava os nomes ao DNS do Tailscale (100.100.100.100). Quando esse caminho falha, o próprio servidor deixa de
-encontrar os seus domínios (aconteceu com barbert.xdeltacore.com) e o monitor de disponibilidade dá falsos «em baixo». Com o unbound o
+encontrar os seus domínios (aconteceu com um domínio atrás do Cloudflare) e o monitor de disponibilidade dá falsos «em baixo». Com o unbound o
 servidor pergunta diretamente aos servidores raiz da internet, valida as respostas com DNSSEC e guarda-as em cache.
 
 O Tailscale continua a funcionar: os nomes *.ts.net (MagicDNS) são encaminhados pelo unbound para 100.100.100.100, e o Tailscale deixa de
@@ -196,9 +196,12 @@ def mode_for(f):
 
 
 def fallbacks(servers):
-    """DNS de recurso, se o unbound parar: os anteriores que não sejam o próprio servidor nem o Tailscale; senão a Cloudflare."""
-    keep = [s for s in servers if s not in ('127.0.0.1', '::1', QUAD100, *STUB) and not s.startswith('127.')]
-    return keep[:2] or [FALLBACK]
+    """DNS de recurso, se o unbound parar: os anteriores que não sejam o próprio servidor nem o Tailscale, sem repetidos (o gateway do router
+    costuma ser também o DNS do operador); se sobrar só um, junta-se um público como último recurso; senão, a Cloudflare."""
+    keep = list(dict.fromkeys(s for s in servers if s not in ('127.0.0.1', '::1', QUAD100, *STUB) and not s.startswith('127.')))[:2]
+    if FALLBACK not in keep and len(keep) < 2:
+        keep.append(FALLBACK)
+    return keep
 
 
 def conflicts(f):

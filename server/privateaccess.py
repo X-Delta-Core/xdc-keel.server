@@ -3,7 +3,7 @@
 
 `site['private'] = {'enabled': True, 'public': ['/api'], 'home': True}`
 
-Exemplo: a API em api.xdeltacore.com. Os sites e as apps continuam a usar `/api/…`, mas as páginas de operação (`/status`,
+Exemplo: a API em api.exemplo.com. Os sites e as apps continuam a usar `/api/…`, mas as páginas de operação (`/status`,
 a raiz, os ficheiros da interface) só abrem a partir de:
   - 127.0.0.1 e ::1 (o próprio servidor);
   - Tailscale (100.64.0.0/10 e fd7a:115c:a1e0::/48), para quem abre o servidor pela rede privada;

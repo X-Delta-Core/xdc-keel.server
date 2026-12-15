@@ -168,13 +168,13 @@ const BrandText = {
   },
 };
 const Brand = {
-  data: { name: 'XDC Control', subtitle: 'X DELTA CORE', preset: '', logo: null, icon: null, favicon: null, wordmark: null },
+  data: { name: 'XDC Control', subtitle: '', preset: '', logo: null, icon: null, favicon: null, wordmark: null },
   async load() { try { Brand.data = await api('/branding', { force: true }); } catch { } Brand.apply(); },
   markup(name) { const [first, ...rest] = String(name).split(' '); return `${esc(first)}${rest.length ? ` <span>${esc(rest.join(' '))}</span>` : ''}`; },
   /** Ícone da marca: o logótipo carregado, o da marca pronta ou o X original. */
   mark(d = Brand.data) { const src = d.logo || d.icon; return src ? `<img src="${esc(src)}" alt="" class="${d.logo ? '' : 'x-mark tl-mark'}">` : XMARK; },
   apply() {
-    const d = Brand.data, wm = d.wordmark, own = d.subtitle === 'X DELTA CORE' || d.preset === 'xdeltacore';
+    const d = Brand.data, wm = d.wordmark;
     $$('[data-brand-name]').forEach(el => el.innerHTML = Brand.markup(d.name));
     $$('[data-brand-sub]').forEach(el => { el.textContent = d.subtitle || ''; el.hidden = !d.subtitle; });
     $$('[data-brand-logo]').forEach(el => { el.innerHTML = Brand.mark(d); el.classList.toggle('has-img', !!(d.logo || d.icon)); });
@@ -188,8 +188,8 @@ const Brand = {
     // barra lateral: as marcas em que o ícone é a primeira letra do nome (X + «DELTA CORE») mostram o logótipo por extenso em vez do texto (CSS por data-brand)
     const side = d.lockup || wm;     // 0.9.1: com o logótipo XDC, a barra aberta mostra só ele (o X à parte fica para a barra fechada)
     $$('[data-brand-side-wm] img').forEach((img, i) => { const src = side ? (i ? side.light : side.dark) : ''; if (src && img.getAttribute('src') !== src) img.src = src; img.alt = side ? d.name : ''; });
-    // só a marca original liga ao site do autor
-    $$('.auth-logo, .brand .brand-site').forEach(a => { if (own) a.setAttribute('href', 'https://xdeltacore.com'); else a.removeAttribute('href'); });
+    // a marca nunca liga a sites de terceiros
+    $$('.auth-logo, .brand .brand-site').forEach(a => a.removeAttribute('href'));
     // favicon da marca (PNG ou SVG sem fundo); o iOS pede um ícone com fundo próprio (`touch`)
     $$('link[rel="icon"], link[rel="apple-touch-icon"]').forEach(l => {
       const href = d.favicon ? (l.rel === 'icon' ? d.favicon : d.touch || d.icon) : '/assets/favicon.svg';
@@ -207,9 +207,10 @@ const Brand = {
 
 /** Marcas prontas com pré-visualização do painel, da entrada e do monitor. */
 const BRAND_CARDS = [
-  { id: 'keel', key: 'xdc', name: 'Keel', sub: 'X DELTA CORE', about: 'A marca padrão do Keel.', icon: '/assets/brand/keel-mark.svg', wm: null },
-  { id: '', key: 'xdc', name: 'XDC Control', sub: 'X DELTA CORE', about: 'A marca original do painel: azul, com o X da X Delta Core.', icon: null, wm: null },
-  { id: 'xdeltacore', key: 'xdeltacore', name: 'X Delta Core', sub: '', about: 'Preto, branco e dourado, como em xdeltacore.com. O X sem fundo seguido do nome por extenso: X DELTA CORE.', icon: '/assets/brand/xdc-mark.svg', wm: '/assets/brand/xdeltacore-dark.svg', joined: true },
+  { id: 'keel', key: 'xdc', name: 'Keel', sub: '', about: 'A marca padrão do Keel.', icon: '/assets/brand/keel-mark.svg', wm: null },
+  { id: '', key: 'xdc', name: 'XDC Control', sub: '', about: 'A marca original do painel: azul, com o X.', icon: null, wm: null },
+  // marca antiga: já não se oferece; só aparece a quem a tem aplicada (as instalações que a guardaram continuam a funcionar)
+  { id: 'xdeltacore', key: 'xdeltacore', name: 'X Delta Core', sub: '', about: 'Preto, branco e dourado, com o X sem fundo seguido do nome por extenso.', icon: '/assets/brand/xdc-mark.svg', wm: '/assets/brand/xdeltacore-dark.svg', joined: true, legacy: true },
   { id: 'techlab', key: 'techlab', name: 'TechLab', sub: '', about: 'Ícone TL e logótipo TechLab em fundo escuro.', icon: '/assets/brand/tl-icon.png', wm: '/assets/brand/techlab-dark.png' },
 ];
 const BrandGallery = {
@@ -223,15 +224,15 @@ const BrandGallery = {
       + `<div class="bp-screen">${BrandGallery.brand(c, !!c.joined)}<span class="bp-bars"><i></i><i></i><i></i><i></i><i></i><i></i></span><em class="bp-label">Monitor</em></div></div>`;
   },
   html(b) {
-    const custom = !b.preset && (b.logo || b.name !== 'XDC Control' || b.subtitle !== 'X DELTA CORE');
-    const cards = BRAND_CARDS.map(c => {
+    const custom = !b.preset && (b.logo || b.name !== 'XDC Control' || b.subtitle);
+    const cards = BRAND_CARDS.filter(c => !c.legacy || (b.preset || '') === c.id).map(c => {
       const on = !custom && (b.preset || '') === c.id;
       return `<article class="brand-card ${on ? 'on' : ''}" data-bc="${c.key}"><header><span class="bp-ico">${c.icon ? `<img src="${esc(c.icon)}" alt="">` : XMARK}</span><strong>${esc(c.name)}</strong>${c.id === 'keel' ? badge('info', 'Padrão') : ''}${on ? badge('ok', 'Em uso') : ''}</header>${BrandGallery.preview(c)}`
         + `<footer><small>${esc(c.about)}</small>${on ? `<button type="button" class="button sm" disabled>${icon('check')}Aplicada</button>` : H.btn('Aplicar', 'brand-preset', 'sparkles', 'sm primary', `data-preset="${c.id}"`)}</footer></article>`;
     }).join('');
     return `<section class="set-section" data-brand-keep><h3>Marcas prontas</h3><div class="panel set-card"><div class="brand-gallery">${cards}</div>`
       + `<div class="set-foot">${custom ? '<span class="muted">Estás a usar uma marca personalizada.</span>' : ''}${b.preset !== 'keel' ? H.btn('Repor padrão (Keel)', 'brand-preset', 'refresh', 'sm', 'data-preset="keel"') : ''}</div></div>`
-      + '<p class="set-note">Cada marca muda o ícone, o logótipo (claro e escuro), o nome, o favicon, o título da página, o ecrã de entrada, o ecrã do monitor, o assunto dos alertas e o nome no autenticador de dois passos. A X Delta Core muda também a cor de acento para dourado. O rodapé mantém sempre «© 2026 X DELTA CORE».</p></section>';
+      + '<p class="set-note">Cada marca muda o ícone, o logótipo (claro e escuro), o nome, o favicon, o título da página, o ecrã de entrada, o ecrã do monitor, o assunto dos alertas e o nome no autenticador de dois passos.</p></section>';
   },
 };
 
@@ -317,7 +318,7 @@ const SettingsTabs = {
         setRow('Logótipo', 'PNG, SVG, WebP ou JPEG até 256 KB · quadrado, fundo transparente.', `<label class="button">${icon('upload')}Carregar imagem<input type="file" accept="image/png,image/svg+xml,image/webp,image/jpeg" id="logo-file" hidden></label>${b.logo ? H.btn('Repor o símbolo original', 'logo-remove', 'refresh') : ''}`),
         setRow('Logótipo secundário', 'Usado nas páginas públicas «Em breve» e «Site offline»: é convertido em pontos animados. Usa um símbolo com fundo transparente; sem ele usa-se o símbolo da marca.', `${b.logo_secondary ? `<img class="logo2-thumb" src="${esc(b.logo_secondary)}" alt="Logótipo secundário">` : ''}<label class="button">${icon('upload')}Carregar imagem<input type="file" accept="image/png,image/svg+xml,image/webp,image/jpeg" id="logo2-file" hidden></label>${b.logo_secondary ? H.btn('Remover', 'logo2-remove', 'trash') : ''}`),
         setRow('Cor das páginas públicas', 'A cor do título, do globo e dos efeitos nas páginas «Site offline» e «Em breve». Sem escolha, usa-se a cor da marca.', `<span class="row wrap page-color"><button type="button" class="color-ball" data-action="page-color-pick" data-sw="${esc(PageColor.current(b))}" aria-haspopup="dialog" aria-label="Escolher a cor das páginas públicas (${esc(PageColor.current(b))})" title="${esc(PageColor.current(b).toUpperCase())}"><span>${b.page_color ? esc(b.page_color.toUpperCase()) : 'Cor da marca'}</span></button>${b.page_color ? H.btn('Usar a cor da marca', 'page-color', 'refresh', 'sm', 'data-color=""') : ''}<a class="button sm" href="/api/branding/page-preview" target="_blank" rel="noopener">${icon('eye')}Pré-visualizar</a></span>`),
-      ], H.btn('Repor predefinições', 'brand-reset', 'refresh') + H.btn('Guardar marca', 'brand-save', 'check', 'primary'), 'O nome, o subtítulo e o logótipo aparecem na barra lateral, no ecrã de entrada, no título da página e no ecrã do monitor do servidor. O rodapé mantém sempre «© 2026 X DELTA CORE».');
+      ], H.btn('Repor predefinições', 'brand-reset', 'refresh') + H.btn('Guardar marca', 'brand-save', 'check', 'primary'), 'O nome, o subtítulo e o logótipo aparecem na barra lateral, no ecrã de entrada, no título da página e no ecrã do monitor do servidor.');
   },
   aparenciaMount() {
     $$('#settings-body [data-mode]').forEach(b => b.onclick = () => { Theme.setMode(b.dataset.mode); App.rerender(); });

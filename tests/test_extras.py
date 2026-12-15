@@ -225,7 +225,8 @@ class AccountsApiTests(unittest.TestCase):
         r = self.client.post('/api/branding', json={'name': 'Outro Nome'}, headers=self.headers).json()
         self.assertEqual((r['name'], r['subtitle']), ('Outro Nome', ''))  # sem subtítulo no pedido: não se mexe
         html = (Path(__file__).resolve().parent.parent / 'web' / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('© 2026 <a class="brand-site" href="https://xdeltacore.com" target="_blank" rel="noopener noreferrer">X DELTA CORE</a>', html)   # o rodapé dos direitos é fixo
+        self.assertNotIn('xdeltacore.com', html)                          # o painel não liga a sites do autor
+        self.assertNotIn('X DELTA CORE', html)                            # nem traz o nome do autor de fábrica
         self.client.post('/api/branding/preset', json={'preset': ''}, headers=self.headers)
 
     def test_techlab_brand_preset_applies_name_icon_wordmark_and_can_be_undone(self):
@@ -247,7 +248,7 @@ class AccountsApiTests(unittest.TestCase):
         self.assertIn('issuer=TechLab', accounts.otpauth_uri('ana', 'ABC'))                          # o autenticador e os alertas usam o nome da marca
         self.assertEqual(self.client.post('/api/branding/preset', json={'preset': 'nao-existe'}, headers=self.headers).status_code, 400)
         r = self.client.post('/api/branding/preset', json={'preset': ''}, headers=self.headers).json()
-        self.assertEqual((r['name'], r['subtitle'], r['preset'], r['wordmark']), ('XDC Control', 'X DELTA CORE', '', None))
+        self.assertEqual((r['name'], r['subtitle'], r['preset'], r['wordmark']), ('XDC Control', '', '', None))
 
     def test_x_delta_core_brand_preset_has_its_assets_and_gold_palette_and_xdc_stays_default(self):
         from server import accounts, alerts, screen
@@ -1593,9 +1594,9 @@ class AuthScreenTests(unittest.TestCase):
 
     def test_single_centered_card_with_logo(self):
         self.assertIn('class="auth-logo"', self.html)
-        self.assertIn('X DELTA CORE', self.html)
+        self.assertNotIn('X DELTA CORE', self.html)                       # sem nome nem ligações do autor de fábrica
+        self.assertNotIn('xdeltacore.com', self.html)
         self.assertNotIn('auth-mark', self.html)
-        self.assertRegex(self.html, r'© 2026 <a [^>]*href="https://xdeltacore\.com"[^>]*>X DELTA CORE</a>')   # direitos com ligação ao site
         self.assertNotIn('auth-story', self.html)
         self.assertNotIn('auth-side', self.html)
         for element in ('auth-form', 'auth-title', 'auth-description', 'auth-submit', 'auth-error', 'auth-badge', 'auth-foot', 'auth-steps', 'setup-label', 'otp-label', 'password-meter'):

@@ -21,7 +21,7 @@ import psutil
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import compat, store, system
+from . import applesmc, compat, store, system
 
 router = APIRouter(prefix='/api')
 WARN_C, CRIT_C = 75.0, 90.0
@@ -120,10 +120,14 @@ def _psutil_sensors():
     except (AttributeError, OSError):
         data = {}
     group = {'coretemp': 'Processador', 'k10temp': 'Processador', 'zenpower': 'Processador', 'cpu_thermal': 'Processador', 'nvme': 'Discos NVMe',
-             'drivetemp': 'Discos', 'acpitz': 'Placa-mãe', 'pch_': 'Chipset', 'amdgpu': 'Gráficos', 'nouveau': 'Gráficos', 'iwlwifi': 'Wi-Fi'}
+             'drivetemp': 'Discos', 'acpitz': 'Placa-mãe', 'pch_': 'Chipset', 'amdgpu': 'Gráficos', 'nouveau': 'Gráficos', 'iwlwifi': 'Wi-Fi',
+             'applesmc': 'Placa (SMC Apple)'}
     for chip, entries in (data or {}).items():
         name = next((v for k, v in group.items() if chip.startswith(k)), 'Outros sensores')
         for e in entries:
+            # O SMC dos Mac Intel expõe chaves que não são temperaturas reais (TC0G/TCPG a 99–103 °C, etc.): só contam as conhecidas.
+            if chip == 'applesmc' and not applesmc.real(e.label):
+                continue
             if e.current and system.plausible_temperature(e.current):
                 out.append({'group': name, 'label': e.label or chip, 'current': float(e.current), 'high': e.high, 'critical': e.critical, 'source': chip})
     return out

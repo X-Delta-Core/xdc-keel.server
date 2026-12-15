@@ -22,6 +22,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from . import applesmc
+
 SNAPSHOT = Path(os.environ.get('XDC_SCREEN_SNAPSHOT', '/run/xdc-screen/status.json'))
 RESET, BOLD, DIM = '\033[0m', '\033[1m', '\033[2m'
 RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE = (f'\033[{n}m' for n in range(31, 38))
@@ -323,12 +325,9 @@ def external_backups(path=None):
 
 
 
-# Nomes legíveis dos sensores do SMC da Apple (Mac mini, MacBook…); os códigos que não estão aqui ficam de fora:
-# muitos repetem outros (TC0c = TC0C) ou dão valores sem sentido (-127 °C, 103 °C num CPU a 60 °C).
-APPLESMC_NAMES = {'TA0P': 'Ar de entrada', 'TA1P': 'Ar interior', 'TC0D': 'CPU (díodo)', 'TC0P': 'CPU (proximidade)', 'TCXC': 'CPU (PECI)',
-                  'TCSC': 'CPU (agente de sistema)', 'TCGC': 'Gráfica integrada', 'TM0P': 'Memória (proximidade)', 'TM0S': 'Memória (módulo)',
-                  'TP0P': 'Chipset (proximidade)', 'TPCD': 'Chipset (díodo)', 'TI0P': 'Thunderbolt 1', 'TI1P': 'Thunderbolt 2',
-                  'TW0P': 'Wi-Fi', 'Tp0C': 'Fonte de alimentação', 'Ts0S': 'Memória (superfície)', 'TH0P': 'Disco (proximidade)', 'TB0T': 'Bateria'}
+# Nomes legíveis dos sensores do SMC da Apple (Mac mini, MacBook…); os códigos que não estão na lista ficam de fora
+# (a mesma lista branca do pico de temperatura, em `applesmc.py`).
+APPLESMC_NAMES = applesmc.NAMES
 
 
 def sensor_rows(t):

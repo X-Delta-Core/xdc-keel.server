@@ -195,7 +195,9 @@ class PageColorTests(unittest.TestCase):
         r = self.client.get('/api/branding/page-preview?mode=soon', headers=self.headers)
         self.assertEqual(r.status_code, 200)
         self.assertIn('data-mode="soon"', r.text)
-        self.assertIn('https://xdeltacore.com', r.text)                        # créditos no rodapé
+        self.assertNotIn('xdeltacore.com', r.text)                             # a página pública dos sites não leva créditos de terceiros
+        self.assertNotIn('xdc-signature', r.text)
+        self.assertNotIn('__XDC_SIGNATURE_JS__', r.text)
         self.assertIn("default-src 'none'", r.headers['content-security-policy'])
 
 

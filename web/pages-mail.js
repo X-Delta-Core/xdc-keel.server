@@ -307,7 +307,7 @@ Object.assign(ACTIONS, {
         { name: 'password', label: 'Palavra-passe', type: 'password', showIf: d => d.transport === 'relay', autocomplete: 'new-password', placeholder: c.smtp_password_set ? 'Deixa vazio para manter a atual' : '', help: 'Guardada cifrada. Nunca volta a ser mostrada.' },
         { name: 'spf_include', label: 'Include SPF do serviço', mono: true, placeholder: 'spf.brevo.com', showIf: d => d.transport === 'relay', help: 'Serve para verificar o teu registo SPF. Vem na documentação do serviço.' },
         { name: 'ip', label: 'IP público do servidor', mono: true, placeholder: '203.0.113.10', showIf: d => d.transport === 'direct' },
-        { name: 'direct_helo', label: 'Nome HELO (igual ao PTR)', mono: true, placeholder: 'mail.xdeltacore.com', showIf: d => d.transport === 'direct' },
+        { name: 'direct_helo', label: 'Nome HELO (igual ao PTR)', mono: true, placeholder: 'mail.exemplo.com', showIf: d => d.transport === 'direct' },
         { name: 'require_tls', type: 'switch', label: 'Exigir TLS (recusa servidores sem STARTTLS)', showIf: d => d.transport === 'direct' },
       ],
       onChange(d, h) {
@@ -390,7 +390,7 @@ Object.assign(ACTIONS, {
       title: 'Nova chave', eyebrow: 'E-mail · Sites', icon: 'key', submitLabel: 'Criar chave', size: 'lg',
       values: { rate: 30 },
       fields: [
-        { name: 'name', label: 'Nome do site', required: true, wide: true, maxlength: 60, placeholder: 'xdc-api (xdeltacore.com)' },
+        { name: 'name', label: 'Nome do site', required: true, wide: true, maxlength: 60, placeholder: 'meu-site (exemplo.com)' },
         { type: 'section', label: 'Remetentes permitidos (nenhum marcado = só o remetente por omissão)' },
         ...identities.map((i, n) => ({ name: 'from_' + n, type: 'checkbox', label: esc(i.address) })),
         { name: 'rate', label: 'Mensagens por minuto', type: 'number', min: 1, max: 1000 },

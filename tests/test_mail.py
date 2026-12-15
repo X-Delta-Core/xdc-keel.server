@@ -160,7 +160,9 @@ class QueueBase(unittest.TestCase):
         self.sink = Sink((('demo', PASSWORD)))
         self.sink.__enter__()
         self.addCleanup(self.sink.__exit__)
+        # o painel já não traz remetente de fábrica: o teste define o seu
         mailqueue.save_config({'enabled': True, 'transport': 'relay', 'smtp_password': PASSWORD, 'max_attempts': 3,
+                               'default_from': 'operations@xdeltacore.com', 'identities': [{'address': 'operations@xdeltacore.com', 'name': 'X Delta Core'}],
                                'relay': {'host': '127.0.0.1', 'port': self.sink.port, 'security': 'none', 'user': 'demo'}})
         self.key, self.secret = mailqueue.create_key('site de teste', [], 30, [], True)
 
@@ -592,7 +594,7 @@ class DnsCheckerTests(unittest.TestCase):
                 ('xdeltacore.com', 'MX'): ['10 mx.xdeltacore.com'], ('_mta-sts.xdeltacore.com', 'TXT'): ['v=STSv1; id=1'], ('_smtp._tls.xdeltacore.com', 'TXT'): ['v=TLSRPTv1; rua=mailto:o@xdeltacore.com']}
 
     def run_checks(self, zone, transport='relay', ip='', include='spf.brevo.com'):
-        cfg = mailqueue._merge(mailqueue.DEFAULTS, {'transport': transport, 'relay': {'host': 'smtp.brevo.com', 'security': 'starttls', 'spf_include': include}})
+        cfg = mailqueue._merge(mailqueue.DEFAULTS, {'transport': transport, 'default_from': 'operations@xdeltacore.com', 'relay': {'host': 'smtp.brevo.com', 'security': 'starttls', 'spf_include': include}})
         result = mailcheck.run_checks('xdeltacore.com', 'keel', self.PUBLIC, transport, include, ip, 'mail.xdeltacore.com', 'operations@xdeltacore.com', cfg, {'sent_14d': 0}, self.resolver(zone))
         return {c['id']: c for c in result['checks']}, result
 
@@ -605,7 +607,7 @@ class DnsCheckerTests(unittest.TestCase):
     def test_provider_records_and_optional_spf_include(self):
         records = [{'type': 'CNAME', 'name': 'brevo1._domainkey.xdeltacore.com', 'value': 'b1.dkim.brevo.com'}]
         zone = self.good()
-        cfg = mailqueue._merge(mailqueue.DEFAULTS, {'relay': {'host': 'smtp.resend.com', 'security': 'tls', 'spf_optional': True}, 'provider_records': records})
+        cfg = mailqueue._merge(mailqueue.DEFAULTS, {'default_from': 'operations@xdeltacore.com', 'relay': {'host': 'smtp.resend.com', 'security': 'tls', 'spf_optional': True}, 'provider_records': records})
         args = ('xdeltacore.com', 'keel', self.PUBLIC, 'relay', '', '', '', 'operations@xdeltacore.com', cfg, {'sent_14d': 0})
         zone[('xdeltacore.com', 'TXT')] = ['v=spf1 ~all']
         missing = {c['id']: c for c in mailcheck.run_checks(*args, self.resolver(zone))['checks']}

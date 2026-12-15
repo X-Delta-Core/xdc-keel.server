@@ -68,7 +68,7 @@ DEFAULTS = {
     'enabled': False, 'transport': 'relay', 'preset': '', 'provider_records': [],
     'relay': {'host': '', 'port': 587, 'security': 'starttls', 'user': '', 'helo': '', 'spf_include': '', 'spf_optional': False},
     'direct': {'helo': '', 'ip': '', 'require_tls': False},
-    'default_from': 'operations@xdeltacore.com', 'identities': [{'address': 'operations@xdeltacore.com', 'name': 'X Delta Core'}],
+    'default_from': '', 'identities': [],
     'envelope_from': '', 'dkim': {'enabled': True, 'selector': 'keel', 'created': 0},
     'retention_days': 7, 'log_days': 90, 'max_size_kb': 512, 'rate_global_per_min': 120, 'daily_limit': 2000, 'max_attempts': 8,
     'api_remote': False, 'transactional_override': False,
@@ -131,8 +131,16 @@ def _merge(base, extra):
     return out
 
 
+# Até à 0.9.3 o remetente por omissão vinha de fábrica com uma conta do autor. Agora o painel não traz nenhum, mas as instalações que já têm
+# a configuração do correio guardada sem remetente herdavam aquele valor e continuam a usá-lo, para o correio não deixar de sair.
+LEGACY_SENDER = {'default_from': 'operations@xdeltacore.com', 'identities': [{'address': 'operations@xdeltacore.com', 'name': 'X Delta Core'}]}
+
+
 def config():
-    return _merge(DEFAULTS, store.setting('mail:config', {}) or {})
+    saved = store.setting('mail:config', {}) or {}
+    if saved and 'default_from' not in saved and 'identities' not in saved:
+        saved = {**LEGACY_SENDER, **saved}
+    return _merge(DEFAULTS, saved)
 
 
 def password():

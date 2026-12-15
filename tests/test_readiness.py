@@ -94,7 +94,9 @@ class LocalDnsTests(unittest.TestCase):
 
     def test_fallback_never_points_back_to_tailscale_or_itself(self):
         self.assertEqual(localdns.fallbacks(['100.100.100.100', '127.0.0.1']), ['1.1.1.1'])
-        self.assertEqual(localdns.fallbacks(['100.100.100.100', '192.168.1.1']), ['192.168.1.1'])
+        self.assertEqual(localdns.fallbacks(['100.100.100.100', '192.168.1.1']), ['192.168.1.1', '1.1.1.1'])
+        self.assertEqual(localdns.fallbacks(['192.168.1.1', '192.168.1.1']), ['192.168.1.1', '1.1.1.1'])      # repetidos: gateway = DNS do operador
+        self.assertEqual(localdns.fallbacks(['192.168.1.1', '9.9.9.9', '192.168.1.1']), ['192.168.1.1', '9.9.9.9'])
         resolv = localdns.render_resolv(['192.168.1.1'])
         self.assertEqual(localdns.nameservers(resolv), ['127.0.0.1', '192.168.1.1'])
 

@@ -139,10 +139,13 @@ kiosk_run() {
     export WLR_RENDERER_ALLOW_SOFTWARE=1 MOZ_ENABLE_WAYLAND=1 XCURSOR_SIZE=1 XCURSOR_THEME=xdc-blank "XCURSOR_PATH=${HOME:-$KIOSK_HOME}/.icons"
     cage -s -- /usr/local/bin/xdc-screen browser-loop &
     local pid=$! age used over=0 limit=${XDC_KIOSK_MAX_MB:-1200}
-    trap 'kill "$pid" 2>/dev/null' TERM INT
+    # Paragem limpa (systemctl stop/restart): com PAMName=login o cage, o ciclo do navegador e o Chromium ficam numa sessão de utilizador, fora do
+    # cgroup do serviço, e o SIGTERM só chega a este bash. Fecha-se primeiro o ciclo do navegador e o navegador, depois o cage, e sai-se logo.
+    trap 'pkill -TERM -P "$pid" 2>/dev/null; restart_browser; pkill -TERM -u "$(id -u)" -x 'chromium|chromium-browse|chrome|google-chrome' 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 0' TERM INT
     # Vigia: a página pede dados de 2 em 2 s. Se deixar de pedir (navegador bloqueado), reinicia-se só o navegador.
+    # Os «sleep» correm em segundo plano com «wait»: um sleep em primeiro plano adiava o trap até acabar (o bash só corre o trap entre comandos).
     set +e      # a partir daqui nada do vigia pode terminar o serviço
-    sleep 90
+    sleep 90 & wait $!
     while kill -0 "$pid" 2>/dev/null; do
         # Memória real do navegador (PSS: sem contar duas vezes o que os processos partilham). Só reinicia depois de DUAS medições seguidas acima do limite
         # (o Chromium tem picos curtos); 0 desliga o limite.
@@ -152,13 +155,13 @@ kiosk_run() {
         if [[ $limit -gt 0 && ${used:-0} -gt $limit ]]; then over=$((over + 1)); else over=0; fi
         if (( over >= 2 )); then
             echo "The browser uses ${used} MB (limit ${limit}): restarting it." >&2
-            restart_browser; over=0; sleep 60; continue
+            restart_browser; over=0; sleep 60 & wait $!; continue
         fi
         if age=$(curl -fsS --max-time 3 "${URL}heartbeat" 2>/dev/null) && [[ $age =~ ^-?[0-9]+$ ]] && (( age > 90 || age < 0 )); then
             echo "The screen stopped asking for data ($age s): restarting the browser." >&2
-            restart_browser; sleep 60; continue
+            restart_browser; sleep 60 & wait $!; continue
         fi
-        sleep 20
+        sleep 20 & wait $!
     done
     wait "$pid"
 }

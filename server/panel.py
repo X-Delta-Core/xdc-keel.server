@@ -17,15 +17,18 @@ from pydantic import BaseModel, Field
 from . import gitops, screen, store, system
 
 router = APIRouter(prefix='/api')
-BRAND = {'name': 'XDC Control', 'subtitle': 'X DELTA CORE', 'preset': ''}
+BRAND = {'name': 'XDC Control', 'subtitle': '', 'preset': ''}
 DEFAULT_PRESET = 'keel'
+# Até à 0.9.3 o subtítulo de fábrica era o nome do autor. Já não há subtítulo de fábrica; quem o tinha guardado passa a ficar sem ele.
+LEGACY_SUBTITLE = 'X DELTA CORE'
 # Marcas prontas: ícone e logótipo completo (um para fundos escuros, outro para o tema claro) que acompanham o painel. O nome, o subtítulo
-# (que pode ficar vazio) e o logótipo próprio escolhem-se em Definições → Aparência e marca. Só o rodapé («© 2026 X DELTA CORE») é fixo.
+# (que pode ficar vazio) e o logótipo próprio escolhem-se em Definições → Aparência e marca.
 # `accent`: a cor da marca (temas escuros e tema claro), aplicada ao painel enquanto a marca está ativa.
-PRESETS = {'keel': {'name': 'Keel', 'subtitle': 'X DELTA CORE', 'icon': 'keel-mark.svg', 'favicon': 'keel-mark.svg',
+PRESETS = {'keel': {'name': 'Keel', 'subtitle': '', 'icon': 'keel-mark.svg', 'favicon': 'keel-mark.svg',
                     'wordmark': {}},
            'techlab': {'name': 'TechLab', 'subtitle': '', 'icon': 'tl-icon.png', 'favicon': 'tl-icon-64.png', 'wordmark': {'dark': 'techlab-dark.png', 'light': 'techlab-light.png'}},
-           # X Delta Core: o X sem fundo (ícone e favicon) seguido do nome por extenso, «X DELTA CORE»; `touch` é o ícone com fundo que o iOS exige
+           # Marca antiga, já não oferecida na galeria: continua aqui só para as instalações que a guardaram não perderem o ícone nem as cores.
+           # O X sem fundo (ícone e favicon) seguido do nome por extenso; `touch` é o ícone com fundo que o iOS exige
            'xdeltacore': {'name': 'X Delta Core', 'subtitle': '', 'icon': 'xdc-mark.svg', 'favicon': 'xdc-mark.svg', 'touch': 'xdc-icon.png',
                           'wordmark': {'dark': 'xdeltacore-dark.svg', 'light': 'xdeltacore-light.svg'}, 'accent': {'dark': '#c9a45c', 'light': '#8a6a2c'},
                           # 0.9.1: logótipo XDC (o X, o D e o C ligados) a dourado: barra lateral aberta, monitor e entrada
@@ -99,7 +102,8 @@ def branding():
                  'subtitle': PRESETS[DEFAULT_PRESET]['subtitle'], 'preset': DEFAULT_PRESET}
     b = {**BRAND, **saved}
     preset = b['preset'] if b.get('preset') in PRESETS else ''
-    out = {'name': b['name'], 'subtitle': b['subtitle'], 'preset': preset, 'logo': f'/api/branding/logo?v={int(logo.stat().st_mtime)}' if logo else None,
+    subtitle = '' if str(b['subtitle']).strip().upper() == LEGACY_SUBTITLE else b['subtitle']
+    out = {'name': b['name'], 'subtitle': subtitle, 'preset': preset, 'logo': f'/api/branding/logo?v={int(logo.stat().st_mtime)}' if logo else None,
            'logo_secondary': f'/api/branding/logo2?v={int(second.stat().st_mtime)}' if second else None, 'icon': None, 'favicon': None, 'touch': None, 'wordmark': None, 'lockup': None, 'accent': None,
            'page_color': b.get('page_color') if PAGE_COLOR.fullmatch(b.get('page_color') or '') else None}
     if preset:
