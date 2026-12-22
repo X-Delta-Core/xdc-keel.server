@@ -147,6 +147,22 @@ class PublishTests(unittest.TestCase):
         self.assertIn('location ^~ /assets/', static)
         self.assertIn('return 444;', deploy.DEFAULT_VHOST_TEXT)
 
+    def test_html_pages_are_revalidated_after_a_deploy_only_where_nginx_serves_the_files(self):
+        rule = 'location / { expires $xdc_html_expires; try_files $uri $uri/ '
+        web = {'id': 'web', 'kind': 'static', 'path': '/', 'dir': 'web', 'build': True, 'output': 'dist'}
+        maps = self.folder({'maps.conf': deploy.UPGRADE_MAP_TEXT}) / 'maps.conf'
+        with patch.object(deploy, 'UPGRADE_MAP', maps):
+            app = deploy.nginx_text(config(runtime='app', components=[web]))
+            self.assertIn(rule + '/index.html; }', app)
+            self.assertIn('add_header Cache-Control "public, immutable" always;', app)      # os ficheiros com hash continuam um ano
+            self.assertIn(rule, deploy.nginx_text(config(runtime='static')))
+            for runtime in ('node', 'php'):                                                 # quem responde é a aplicação: não se mexe
+                self.assertNotIn('$xdc_html_expires', deploy.nginx_text(config(runtime=runtime, port=4000)))
+            maps.write_text('# Managed by XDC Control: versão anterior, sem o mapa\n', encoding='utf-8')
+            self.assertNotIn('$xdc_html_expires', deploy.nginx_text(config(runtime='static')))  # nunca uma variável que não existe
+        with patch.object(deploy, 'UPGRADE_MAP', maps.parent / 'nao-existe.conf'):
+            self.assertNotIn('$xdc_html_expires', deploy.nginx_text(config(runtime='static')))
+
     def test_compose_is_generated_for_a_dockerfile_and_publishes_only_locally(self):
         release = self.folder({'Dockerfile': 'FROM node\nEXPOSE 3000\nEXPOSE 8080\n'})
         site = config(runtime='docker', port=4100)

@@ -261,7 +261,7 @@ def _body(d):
     if php and sock:
         out += f'    location / {{ try_files $uri $uri/ /index.php?$query_string; }}\n    location ~ \\.php$ {{\n        try_files $uri =404;\n        include fastcgi_params;\n        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;\n        fastcgi_pass unix:{sock};\n    }}'
     else:
-        out += f'    location / {{ try_files $uri $uri/ {deploy.static_fallback(site)}; }}'
+        out += f'    location / {{ {deploy.html_expires()}try_files $uri $uri/ {deploy.static_fallback(site)}; }}'
     return out
 
 

@@ -52,6 +52,8 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 
 ## 0.9.3 · 2026-12-12
 
+**Fixed: old pages after a deploy.** HTML served by Nginx (static sites and the static part of full applications) had no `Cache-Control`, so browsers kept it by guesswork and could open the previous version after a deploy. It is now sent with `no-cache` (revalidated, 304 when unchanged); hashed files in `/assets/` keep their one-year cache. Each site gets it on its next deploy.
+
 **Fixed: ASP.NET check and deploys as an isolated user.** `dotnet publish` failed with `IOException … 'NuGet-Migrations'` when run by a user other than the one that first used the SDK (shared named mutex in `/tmp`). Each build user now gets its own `TMPDIR` and the SDK first-run step is skipped.
 
 **New (0.9.3): safe server restart** (*Settings → Restart and maintenance*; `server/restart.py`, `web/pages-restart.js`)

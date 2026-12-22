@@ -470,7 +470,10 @@ def _listen(site):
 UPGRADE_MAP = Path('/etc/nginx/conf.d/xdc-00-maps.conf')
 UPGRADE_MAP_TEXT = ('# Managed by XDC Control: WebSocket só quando o cliente o pede (Connection: upgrade sempre prendia ligações).\n'
                     '# Sem upgrade vai vazio: as ligações às aplicações ficam abertas no upstream (keepalive) e servem o pedido seguinte.\n'
-                    "map $http_upgrade $xdc_connection_upgrade {\n    default upgrade;\n    '' '';\n}\n")
+                    "map $http_upgrade $xdc_connection_upgrade {\n    default upgrade;\n    '' '';\n}\n"
+                    '# Páginas HTML servidas pelo Nginx: o browser confirma sempre se há versão nova (304 se não mudou). Sem isto guardava-as por\n'
+                    '# palpite e, depois de um deploy, continuava a abrir a versão antiga do site. O resto (imagens, tipos de letra) fica como estava.\n'
+                    "map $sent_http_content_type $xdc_html_expires {\n    default off;\n    '~*^text/html' epoch;\n}\n")
 PERFORMANCE = Path('/etc/nginx/conf.d/xdc-00-performance.conf')
 PERFORMANCE_TEXT = ('# Managed by XDC Control: afinação para picos de tráfego (milhares de visitantes ao mesmo tempo).\n'
                     'keepalive_requests 10000;\n'
@@ -601,6 +604,15 @@ def log_format():
     return ' xdc_combined' if LOG_FORMAT.is_file() else ''
 
 
+def html_expires():
+    """`expires $xdc_html_expires; ` para a location dos ficheiros estáticos quando o mapa já existe no servidor; senão nada (uma
+    variável desconhecida faria o Nginx recusar o virtual host e o deploy falhar)."""
+    try:
+        return 'expires $xdc_html_expires; ' if '$xdc_html_expires {' in UPGRADE_MAP.read_text() else ''
+    except OSError:
+        return ''
+
+
 def ensure_nginx_base():
     """Peças comuns aos virtual hosts do painel. Só se escrevem uma vez e são validadas com nginx -t."""
     if not system.LINUX or not Path('/etc/nginx/conf.d').is_dir():
@@ -613,7 +625,7 @@ def ensure_nginx_base():
             UPGRADE_MAP.unlink(missing_ok=True)
             raise
     elif UPGRADE_MAP.read_text() != UPGRADE_MAP_TEXT and 'Managed by XDC Control' in UPGRADE_MAP.read_text():
-        _write_checked(UPGRADE_MAP, UPGRADE_MAP_TEXT, UPGRADE_MAP.read_text())     # versão antiga ('' close): sem keepalive
+        _write_checked(UPGRADE_MAP, UPGRADE_MAP_TEXT, UPGRADE_MAP.read_text())     # versões antigas: sem keepalive ou sem o mapa das páginas
     try:
         ensure_nginx_performance()
     except OSError:
@@ -708,7 +720,7 @@ def nginx_text(site):
         fastcgi_pass unix:{site['php_socket']};
     }}'''
     else:
-        location = f'location / {{ try_files $uri $uri/ {static_fallback(site)}; }}'
+        location = f'location / {{ {html_expires()}try_files $uri $uri/ {static_fallback(site)}; }}'
     if site['runtime'] in {'static', 'php'}:
         # pastas internas que o .htaccess escondia (config, dados): antes das outras locations, para ganharem à do PHP
         from . import htaccess

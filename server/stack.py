@@ -374,10 +374,11 @@ def static_root(site, base: Path):
 
 def locations(site, base: Path):
     """Blocos `location` de uma aplicação completa (o `root` vem de static_root)."""
+    from . import deploy
     out = []
     for c in sorted(site['components'], key=lambda c: -len(c['path'])):
         if c['kind'] == 'static':
-            out.append('location / { try_files $uri $uri/ /index.html; }')
+            out.append(f'location / {{ {deploy.html_expires()}try_files $uri $uri/ /index.html; }}')
         elif c['path'] == '/':
             out.append(f"location / {{\n{_proxy(c['port'])}    }}")
         else:

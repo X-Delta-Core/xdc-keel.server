@@ -50,6 +50,8 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 <a name="unreleased"></a>
 <img src="../assets/v1/cl-unreleased-pt.svg" width="100%" alt="Por lançar — Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil"/>
 
+**Corrigido: páginas antigas depois de um deploy.** O HTML servido pelo Nginx (sites estáticos e a parte estática das aplicações completas) ia sem `Cache-Control`: os browsers guardavam-no por palpite e podiam abrir a versão anterior depois de um deploy. Agora vai com `no-cache` (confirmado a cada visita, 304 se não mudou); os ficheiros com hash em `/assets/` mantêm a cache de um ano. Cada site recebe-o no próximo deploy.
+
 **O nome passa a XDC Keel**
 - **O repositório chama-se agora [`X-Delta-Core/xdc-keel.server`](https://github.com/X-Delta-Core/xdc-keel.server).** O GitHub reencaminha o nome antigo `xdc-dash.server`, e as instalações passam sozinhas o endereço de atualização guardado para o novo (`PANEL_REPOSITORY` e `official_repository` em `server/gitops.py`); forks e outros repositórios ficam como estão.
 - **Os cabeçalhos `XDC-SIG` dizem «XDC Keel».** A assinatura em si não muda, por isso as instalações existentes continuam a verificar todos os ficheiros.
