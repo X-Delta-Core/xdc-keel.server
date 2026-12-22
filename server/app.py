@@ -112,6 +112,7 @@ def watch_shutdown(loop):
     """O uvicorn só pára depois de todas as ligações abertas terminarem, e o fluxo em direto (/api/stream) nunca termina sozinho:
     cada reinício esperava até ao limite do systemd (45 s). Ao receber o pedido para parar, o fluxo fecha-se logo e o reinício leva um segundo."""
     import signal
+    from . import deployhistory
     for name in ('SIGTERM', 'SIGINT'):
         number = getattr(signal, name, None)
         previous = signal.getsignal(number) if number else None
@@ -119,6 +120,7 @@ def watch_shutdown(loop):
             continue
 
         def handler(signum, frame, previous=previous):
+            deployhistory.shutting_down.set()
             loop.call_soon_threadsafe(stopping.set)
             previous(signum, frame)
         try:
@@ -230,8 +232,14 @@ async def lifespan(app):
     stopping = asyncio.Event()
     watch_shutdown(asyncio.get_running_loop())
     store.init()
-    store.execute("UPDATE jobs SET status='interrupted', finished=? WHERE status IN ('running','queued')", (time.time(),))
     from . import deployhistory
+    deployhistory.shutting_down.clear()
+    try:
+        deployhistory.retry_interrupted()       # antes de fechar as operações: precisa de saber quais estavam em curso
+    except Exception:
+        import logging
+        logging.exception('Falha a preparar a repetição das publicações interrompidas')
+    store.execute("UPDATE jobs SET status='interrupted', finished=? WHERE status IN ('running','queued')", (time.time(),))
     deployhistory.recover()
     task = asyncio.create_task(collector())
     process_task = asyncio.create_task(process_collector())
@@ -628,7 +636,10 @@ def enqueue(kind, callback, unique=False):
     def worker():
         def log(message):
             store.execute('UPDATE jobs SET log=substr(log || ?, -120000) WHERE id=?', (str(message) + '\n', job_id))
+        from . import deployhistory
         with operation_lock:
+            if deployhistory.shutting_down.is_set():        # o painel vai reiniciar: fica na fila e o arranque seguinte trata dela
+                return
             store.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
             try:
                 output = callback(log)
@@ -637,6 +648,9 @@ def enqueue(kind, callback, unique=False):
                 status = 'success'
             except Exception as exc:
                 log(str(exc))
+                if deployhistory.shutting_down.is_set():    # o systemd também matou os comandos da operação: foi interrompida, não falhou
+                    log('Operação interrompida pelo reinício do painel.')
+                    return
                 status = 'failed'
                 try:
                     from . import explain

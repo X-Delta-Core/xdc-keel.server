@@ -57,6 +57,7 @@
   <script src="/assets/pages-restart.js?v=0.9.3" defer></script>
   <script src="/assets/app.js?v=0.9.3" defer></script>
   <script src="/assets/staging.js?v=0.9.3" defer></script>
+  <script src="/assets/brand/xdc-signature.js?v=0.9.3" defer></script>
 </head>
 <body>
   <section id="auth" class="auth-screen" hidden>
@@ -89,7 +90,7 @@
         <button class="button primary full" type="submit" id="auth-submit">Entrar no painel</button>
       </form>
     </main>
-    <footer class="auth-bottom"><div id="auth-badge" class="auth-badge" hidden></div><small id="auth-foot">Cookie HttpOnly · proteção CSRF · tentativas limitadas</small></footer>
+    <footer class="auth-bottom"><div id="auth-badge" class="auth-badge" hidden></div><small id="auth-foot">Cookie HttpOnly · proteção CSRF · tentativas limitadas</small><xdc-signature class="xdc-sign">Engineering by X Delta Core</xdc-signature></footer>
   </section>
 
   <div id="shell" hidden>
@@ -120,7 +121,7 @@
       </header>
       <div id="update-banner" hidden></div>
       <main id="content" tabindex="-1"></main>
-      <footer class="footer"><span><b data-brand-name>XDC <span>Control</span></b> <b id="app-version">v0.9.3</b></span><span id="last-update">A sincronizar…</span></footer>
+      <footer class="footer"><span><b data-brand-name>XDC <span>Control</span></b> <b id="app-version">v0.9.3</b></span><span id="last-update">A sincronizar…</span><xdc-signature class="xdc-sign">Engineering by X Delta Core</xdc-signature></footer>
     </div>
   </div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

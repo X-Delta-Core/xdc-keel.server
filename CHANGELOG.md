@@ -52,7 +52,11 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 
 ## 0.9.3 · 2026-12-12
 
+**Back: the «Engineering by X Delta Core» signature**, small and discreet, on the «Offline», «In preparation» and «Access denied» pages, on the sign-in screen and in the panel footer. It is the same component the other X Delta Core sites use (`web/brand/xdc-signature.js`).
+
 **New: a site can declare its own web policy** (`keel.json` next to the site's `package.json`; `server/webpolicy.py`). The static part of a full application had no security headers at all, and every unknown address answered 200 with the home page. A site can now ask for a Content-Security-Policy (with a per-request nonce, so scripts injected by Cloudflare keep working), HSTS, `noindex` private areas served from an empty page, and real 404s. Values come from a closed list, because the file ends up in the Nginx configuration: a wrong one stops the deploy before the new version goes live. Without the file nothing changes, an API on the same domain keeps its own headers, and rollbacks and previews use the policy of their own release.
+
+**Fixed: a deploy cut short by a panel restart was never tried again.** The commit was already marked as handled, so the site stayed on the old version until someone pressed Deploy. Automatic deploys now wait while the panel updates itself, and one that a restart still interrupts is published again when the panel comes back (once per commit, so a deploy that brings the panel down cannot loop). A command killed by the restart is recorded as interrupted, not failed. Applies to sites, APIs and linked projects with automatic deploys on.
 
 **Fixed: old pages after a deploy.** HTML served by Nginx (static sites and the static part of full applications) had no `Cache-Control`, so browsers kept it by guesswork and could open the previous version after a deploy. It is now sent with `no-cache` (revalidated, 304 when unchanged); hashed files in `/assets/` keep their one-year cache. Each site gets it on its next deploy.
 

@@ -50,7 +50,11 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 <a name="unreleased"></a>
 <img src="../assets/v1/cl-unreleased-pt.svg" width="100%" alt="Por lançar — Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil"/>
 
+**De volta: a assinatura «Engineering by X Delta Core»**, pequena e discreta, nas páginas «Offline», «Em preparação» e «Acesso negado», no ecrã de início de sessão e no rodapé do painel. É o mesmo componente dos outros sites X Delta Core (`web/brand/xdc-signature.js`).
+
 **Novo: um site pode declarar a sua política web** (`keel.json` ao lado do `package.json` do site; `server/webpolicy.py`). A parte estática de uma aplicação completa não levava cabeçalhos de segurança, e qualquer endereço desconhecido respondia 200 com a página inicial. Um site pode agora pedir uma Content-Security-Policy (com nonce por pedido, para os scripts injetados pela Cloudflare continuarem a funcionar), HSTS, áreas privadas com `noindex` servidas de uma página vazia, e 404 a sério. Os valores vêm de uma lista fechada, porque o ficheiro acaba na configuração do Nginx: um valor errado trava o deploy antes de a versão nova entrar no ar. Sem o ficheiro nada muda, uma API no mesmo domínio mantém os seus cabeçalhos, e os rollbacks e as pré-visualizações usam a política da sua própria versão.
+
+**Corrigido: um deploy cortado por um reinício do painel nunca era repetido.** O commit já estava marcado como tratado e o site ficava na versão antiga até alguém carregar em Publicar. Os deploys automáticos esperam agora que o painel acabe de se atualizar, e um que ainda assim seja interrompido volta a ser publicado quando o painel arranca (uma vez por commit, para um deploy que derrube o painel não ficar em ciclo). Um comando morto pelo reinício fica registado como interrompido, não como falhado. Vale para sites, APIs e projetos ligados com deploy automático.
 
 **Corrigido: páginas antigas depois de um deploy.** O HTML servido pelo Nginx (sites estáticos e a parte estática das aplicações completas) ia sem `Cache-Control`: os browsers guardavam-no por palpite e podiam abrir a versão anterior depois de um deploy. Agora vai com `no-cache` (confirmado a cada visita, 304 se não mudou); os ficheiros com hash em `/assets/` mantêm a cache de um ano. Cada site recebe-o no próximo deploy.
 

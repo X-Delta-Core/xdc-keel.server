@@ -143,11 +143,18 @@ class VendorNeutralTests(unittest.TestCase):
         for url in (b['icon'], b['favicon'], b['touch'], *b['wordmark'].values(), *b['lockup'].values()):
             self.assertTrue((root / url.rsplit('/', 1)[-1]).is_file(), url)
 
-    def test_public_pages_carry_no_third_party_credits(self):
+    def test_signature_on_public_pages_and_panel(self):
+        """«Engineering by X Delta Core» (decisão do autor): nas três páginas públicas, no login e no rodapé do painel."""
         from server import offline
-        page = offline.page({'id': 'x', 'offline_message': ''}, preview=True)
-        self.assertNotIn('xdeltacore', page.lower())
-        self.assertNotIn('xdc-signature', page)
+        brand = {'name': 'Loja', 'logo': None, 'icon': None, 'favicon': None, 'accent': '#c9a45c', 'accent2': '#ddc293'}
+        for mode in ('offline', 'soon', 'denied'):
+            page = offline.page({'id': 'x', 'offline_message': ''}, preview=True, b=brand, mode=mode)
+            self.assertEqual(page.count('<xdc-signature class="xdc-sign">'), 1, mode)
+            self.assertIn("customElements.define('xdc-signature'", page)       # embutido: a página é um ficheiro único
+            self.assertNotIn('__XDC_SIGNATURE_JS__', page)
+        panel = (ROOT / 'web' / 'index.html').read_text(encoding='utf-8')
+        self.assertEqual(panel.count('<xdc-signature class="xdc-sign">'), 2)
+        self.assertIn('/assets/brand/xdc-signature.js', panel)
 
     def test_fresh_install_has_no_default_sender(self):
         self.assertEqual((mailqueue.DEFAULTS['default_from'], mailqueue.DEFAULTS['identities']), ('', []))

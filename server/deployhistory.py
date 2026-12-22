@@ -18,6 +18,7 @@ KINDS = {'deploy': 'Publicação', 'auto': 'Atualização automática', 'webhook
          'online': 'Site ligado'}
 _ready = threading.Event()
 _lock = threading.Lock()
+shutting_down = threading.Event()       # o painel recebeu o pedido para parar: o que falhar a partir daqui foi interrompido, não falhou
 
 
 def ensure():
@@ -91,6 +92,8 @@ def wrap(entry, site_id, fn):
         try:
             out = fn(log)
         except Exception as exc:
+            if shutting_down.is_set():      # fica «em curso»: o arranque seguinte marca-a como interrompida e repete-a
+                raise
             store.execute("UPDATE site_deploys SET status='failed', finished=?, error=? WHERE id=?", (time.time(), str(exc)[:500], entry))
             raise
         commit, message, author, date = _commit_fields(store.site(site_id) or {})
@@ -147,6 +150,40 @@ def recover():
     ensure()
     store.execute("UPDATE site_deploys SET status='interrupted', finished=COALESCE(finished, ?) WHERE status IN ('queued','running') AND created < ?",
                   (time.time(), time.time() - 5))
+
+
+INTERRUPTED = re.compile(r'(site|api|adopted)\.([^.]+)\.deploy$')
+
+
+def retry_interrupted():
+    """No arranque do painel, antes de as operações ficarem «interrompidas»: uma publicação que o reinício apanhou a meio (ou ainda à
+    espera na fila) deixa de contar como tentada, e a verificação do GitHub volta a publicá-la. O commit só se repete uma vez depois de
+    ter começado: se for a própria publicação a derrubar o painel, não fica a tentar para sempre. Devolve os projetos a repetir."""
+    from . import adopt, apis
+    out = []
+    for job in store.query("SELECT kind, status FROM jobs WHERE status IN ('running','queued') ORDER BY created"):
+        m = INTERRUPTED.match(job['kind'] or '')
+        if not m:
+            continue
+        what, pid = m[1], m[2]
+        if what == 'site':
+            project, save = store.site(pid), store.save_site
+        elif what == 'api':
+            project, save = next((a for a in apis.all_apis() if a['id'] == pid), None), apis.save
+        else:
+            project, save = adopt.all_linked().get(pid), adopt.save
+        sha = (project or {}).get('auto_deployed_sha')
+        if not sha or not project.get('auto_deploy'):
+            continue
+        if job['status'] == 'running':
+            if project.get('auto_retried_sha') == sha:
+                continue
+            project['auto_retried_sha'] = sha
+        project['auto_deployed_sha'] = None
+        save(project)
+        store.audit(f'{what}.{pid}.deploy.retry', sha[:12])
+        out.append(pid)
+    return out
 
 
 def history(site_id, limit=50, before=None):

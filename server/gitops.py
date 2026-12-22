@@ -719,6 +719,8 @@ def watch_once(enqueue):
                 enqueue('panel.update', apply_automatic, unique=True)
         except Exception:
             pass
+    if store.query("SELECT id FROM jobs WHERE kind='panel.update' AND status IN ('queued','running') LIMIT 1"):
+        return      # o painel vai reiniciar no fim da atualização: os projetos publicam-se a seguir, já com a versão nova
     from . import adopt, apis, deploy
     projects = [('site', s) for s in store.sites()] + [('api', a) for a in apis.all_apis() if a.get('source') == 'git']
     projects += [('adopted', r) for r in adopt.all_linked().values()]

@@ -32,6 +32,7 @@ from . import store, system
 router = APIRouter(prefix='/api')
 WEB = Path(__file__).resolve().parents[1] / 'web'
 TEMPLATE = WEB / 'offline' / 'offline.html'
+SIGNATURE_JS = WEB / 'brand' / 'xdc-signature.js'
 BRAND_DIR = WEB / 'brand'
 PAGES = Path('/var/lib/xdc-offline')         # fora de /srv: legível pelo Nginx (www-data) e sem nada do projeto
 SNIPPETS = Path('/etc/nginx/xdc-offline')
@@ -108,7 +109,9 @@ def page(site=None, message=None, preview=False, b=None, mode='offline'):
               '__BRAND_V__': payload(b)['v'],
               # acesso de desenvolvimento: só diz à página que o formulário escondido existe (a senha nunca passa por aqui)
               '__DEV__': 'true' if mode == 'soon' and site and not preview and _dev_active(site) else 'false',
-              '__DEV_CLICKS__': str(dev_clicks(site))}
+              '__DEV_CLICKS__': str(dev_clicks(site)),
+              # por último: a assinatura «Engineering by X Delta Core», embutida (a página é um ficheiro único)
+              '__XDC_SIGNATURE_JS__': SIGNATURE_JS.read_text(encoding='utf-8').replace('</', '<\\/') if SIGNATURE_JS.is_file() else ''}
     out = TEMPLATE.read_text(encoding='utf-8')
     for key, value in values.items():
         out = out.replace(key, value)

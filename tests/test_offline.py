@@ -195,8 +195,7 @@ class PageColorTests(unittest.TestCase):
         r = self.client.get('/api/branding/page-preview?mode=soon', headers=self.headers)
         self.assertEqual(r.status_code, 200)
         self.assertIn('data-mode="soon"', r.text)
-        self.assertNotIn('xdeltacore.com', r.text)                             # a página pública dos sites não leva créditos de terceiros
-        self.assertNotIn('xdc-signature', r.text)
+        self.assertIn('https://xdeltacore.com', r.text)                        # assinatura «Engineering by X Delta Core» no rodapé
         self.assertNotIn('__XDC_SIGNATURE_JS__', r.text)
         self.assertIn("default-src 'none'", r.headers['content-security-policy'])
 
@@ -205,7 +204,8 @@ class MonitorTests(unittest.TestCase):
     def test_a_site_switched_off_in_the_panel_is_not_down(self):
         response = mock.Mock(status_code=503, headers={'x-xdc-offline': '1'})
         with mock.patch.object(ops, 'probe_client', return_value=mock.Mock(get=mock.Mock(return_value=response))):
-            ok, _, detail = ops.check_monitor({'kind': 'http', 'target': 'https://loja.test'})
+            with mock.patch.object(offline.store, 'sites', return_value=[]):              # não depende da base criada por outros testes
+                ok, _, detail = ops.check_monitor({'kind': 'http', 'target': 'https://loja.test'})
             sites = [{'id': 'loja', 'domain': 'loja.test', 'offline': True, 'offline_mode': 'soon'}]
             with mock.patch.object(offline.store, 'sites', return_value=sites):
                 _, _, soon = ops.check_monitor({'kind': 'http', 'target': 'https://loja.test'})

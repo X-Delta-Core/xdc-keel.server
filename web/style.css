@@ -150,8 +150,13 @@ kbd { font: 600 10.5px var(--mono); border: 1px solid var(--border-strong); padd
 .swatch-preview { width: 22px; height: 22px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 12px var(--acc-glow); }
 main { width: 100%; max-width: 1660px; margin: 0 auto; padding: 26px 32px 44px; flex: 1; }
 main:focus { outline: none; }
-.footer { padding: 12px 32px 20px; display: flex; justify-content: space-between; gap: 16px; color: var(--faint); font-size: 12px; }
+.footer { padding: 12px 32px 20px; display: flex; align-items: center; gap: 16px; color: var(--faint); font-size: 12px; }
 .footer b { font-weight: 500; color: var(--muted); }
+/* «Engineering by X Delta Core»: o componente partilhado (web/brand/xdc-signature.js), discreto; o dourado segue o tema do painel */
+.xdc-sign { --xdc-size: 8px; --xdc-gold: #E3B45C; color: var(--text); opacity: .55; transition: opacity .3s ease; }
+html.t-claro .xdc-sign { --xdc-gold: #9A7532; }
+.xdc-sign:hover, .xdc-sign:focus-within { opacity: 1; }
+.footer .xdc-sign { margin-left: auto; }
 .mobile-only { display: none; }
 .scrim { position: fixed; inset: 0; background: rgba(3,6,14,.6); z-index: 25; backdrop-filter: blur(2px); }
 
@@ -636,6 +641,7 @@ dialog.ui-dialog.palette { width: 620px; margin-top: 12vh; }
   .grid-2, .form-grid { grid-template-columns: 1fr; }
   .form-grid > .wide { grid-column: auto; }
   .footer { padding: 12px 14px 20px; flex-direction: column; gap: 4px; }
+  .footer .xdc-sign { margin-left: 0; }
   .host-strip .host-right { margin-left: 0; }
   .job-meta { grid-template-columns: 1fr 1fr; }
   dialog.ui-dialog.drawer, dialog.ui-dialog.drawer.lg { width: 100vw; }

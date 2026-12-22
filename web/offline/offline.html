@@ -73,6 +73,11 @@ h1 { font-size: clamp(36px, 6.6vw, 58px); line-height: 1.04; letter-spacing: -.0
 .credit.fade { transform: translateY(10px); animation-name: rise; }
 .credit .xdc-sign { color: var(--ink); --xdc-size: 8px; opacity: .6; transition: opacity .3s ease; }
 .credit .xdc-sign:hover, .credit .xdc-sign:focus-within { opacity: 1; }
+/* ecrãs estreitos: o globo passa por trás; uma cápsula de vidro mantém a assinatura legível */
+@media (max-width: 699px) {
+  .credit { padding: 2px 12px; border-radius: 14px; background: var(--glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .credit .xdc-sign { opacity: .8; }
+}
 .credit a { color: var(--ink); font-weight: 650; text-decoration: none; letter-spacing: .04em; }
 .credit a:hover { color: var(--acc); }
 .credit a:focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 4px; }
@@ -135,6 +140,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
     </div>
   </div>
 </main>
+<footer class="credit fade d3"><xdc-signature class="xdc-sign">Engineering by X Delta Core</xdc-signature></footer>
 <button type="button" class="lock" id="lock" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></button>
 <div class="dev" id="dev" role="dialog" aria-modal="true" aria-labelledby="dev-title" hidden>
   <form class="dev-card" id="dev-form" novalidate>
@@ -145,6 +151,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
     <div class="dev-row"><button type="button" id="dev-close"></button><button type="submit" id="dev-go"></button></div>
   </form>
 </div>
+<script>__XDC_SIGNATURE_JS__</script>
 <script>
 (function () {
   'use strict';
@@ -676,7 +683,7 @@ body[data-state="back"] .led::after { border-color: #22c55e; }
     scene.className = 'on' + (view.drag ? ' grabbing' : onGlobe(e.clientX, e.clientY) ? ' grab' : '');
   });
   addEventListener('pointerdown', function (e) {
-    if (e.target.closest && e.target.closest('button, #logo, a, .dev, .lock')) return;
+    if (e.target.closest && e.target.closest('button, #logo, a, .dev, .lock, .credit')) return;
     if (onGlobe(e.clientX, e.clientY)) { view.drag = { x: e.clientX, y: e.clientY }; view.vel = 0; scene.className = 'on grabbing'; }
   });
   function release() { if (view.drag) { view.drag = null; scene.className = 'on'; } }

@@ -76,6 +76,76 @@ class HistoryTests(unittest.TestCase):
         deployhistory.recover()
         self.assertEqual(deployhistory.history('historia')['items'][0]['status'], 'interrupted')
 
+    def _job(self, status, kind='site.historia.deploy'):
+        store.execute('INSERT OR REPLACE INTO jobs VALUES (?,?,?,?,?,?)', ('repetir', kind, status, time.time(), None, ''))
+        self.addCleanup(lambda: store.execute("DELETE FROM jobs WHERE id='repetir'"))
+
+    def _mark(self, **values):
+        store.save_site({**store.site('historia'), **values})
+
+    def test_deploy_cut_by_a_restart_is_tried_again_once(self):
+        sha = 'c' * 40
+        self._mark(auto_deploy=True, auto_deployed_sha=sha)
+        self._job('running')
+        self.assertEqual(deployhistory.retry_interrupted(), ['historia'])
+        self.assertIsNone(store.site('historia')['auto_deployed_sha'])
+        self._mark(auto_deployed_sha=sha)           # a verificação do GitHub voltou a publicar e o painel caiu outra vez
+        self.assertEqual(deployhistory.retry_interrupted(), [])
+        self.assertEqual(store.site('historia')['auto_deployed_sha'], sha)
+        self._mark(auto_deployed_sha='d' * 40)      # um commit novo tem direito à sua repetição
+        self.assertEqual(deployhistory.retry_interrupted(), ['historia'])
+
+    def test_deploy_still_waiting_does_not_use_up_the_retry(self):
+        self._mark(auto_deploy=True, auto_deployed_sha='c' * 40)
+        self._job('queued')
+        self.assertEqual(deployhistory.retry_interrupted(), ['historia'])
+        self.assertNotIn('auto_retried_sha', store.site('historia'))
+
+    def test_only_unfinished_automatic_deploys_are_retried(self):
+        self._mark(auto_deploy=True, auto_deployed_sha='c' * 40)
+        for status, kind in (('failed', 'site.historia.deploy'), ('success', 'site.historia.deploy'), ('running', 'site.historia.rollback'),
+                             ('running', 'site.apagado.deploy')):
+            self._job(status, kind)
+            self.assertEqual(deployhistory.retry_interrupted(), [], (status, kind))
+        self._mark(auto_deploy=False)
+        self._job('running')
+        self.assertEqual(deployhistory.retry_interrupted(), [])
+
+    def test_apis_and_linked_projects_are_retried_too(self):
+        from server import adopt, apis
+        for what, module, reader, rows in (('api', apis, 'all_apis', lambda r: [r]), ('adopted', adopt, 'all_linked', lambda r: {r['id']: r})):
+            record = {'id': 'demo', 'auto_deploy': True, 'auto_deployed_sha': 'c' * 40}
+            self._job('running', f'{what}.demo.deploy')
+            with mock.patch.object(module, reader, return_value=rows(record)), mock.patch.object(module, 'save') as save:
+                self.assertEqual(deployhistory.retry_interrupted(), ['demo'])
+            self.assertIsNone(save.call_args.args[0]['auto_deployed_sha'])
+
+    def test_error_during_shutdown_is_an_interruption_not_a_failure(self):
+        def killed(log):
+            deployhistory.shutting_down.set()       # o reinício chega a meio e mata o comando
+            raise RuntimeError('git terminou com o código -15')
+        self.addCleanup(deployhistory.shutting_down.clear)
+        with mock.patch.object(core.pool, 'submit', lambda fn: fn()):
+            job = deployhistory.queue(core.enqueue, 'site.historia.deploy', 'historia', 'auto', killed)['job_id']
+            waiting = core.enqueue('site.historia.restart', lambda log: self.fail('não devia começar com o painel a parar'))['job_id']
+        self.addCleanup(lambda: store.execute('DELETE FROM jobs WHERE id IN (?,?)', (job, waiting)))
+        states = {r['id']: r['status'] for r in store.query('SELECT id, status FROM jobs WHERE id IN (?,?)', (job, waiting))}
+        self.assertEqual(states, {job: 'running', waiting: 'queued'})
+        self.assertEqual(deployhistory.history('historia')['items'][0]['status'], 'running')
+
+    def test_projects_wait_for_the_panel_update(self):
+        from server import gitops
+        self._mark(auto_deploy=True, repository='https://github.com/x/y.git')
+        status = {'behind': True, 'remote': {'sha': 'e' * 40}}
+        self._job('running', 'panel.update')
+        with mock.patch.object(gitops, 'panel_config', return_value={}), mock.patch.object(gitops, 'project_status', return_value=status), \
+                mock.patch.object(store, 'sites', return_value=[store.site('historia')]):
+            gitops.watch_once(fake_enqueue)
+            self.assertEqual(fake_enqueue.calls, [])
+            self._job('success', 'panel.update')
+            gitops.watch_once(fake_enqueue)
+        self.assertEqual([c[0] for c in fake_enqueue.calls], ['site.historia.deploy'])
+
     def test_api_pages_and_deploy_endpoint_records_actor(self):
         for i in range(3):
             deployhistory.event('historia', 'offline' if i % 2 else 'online')
