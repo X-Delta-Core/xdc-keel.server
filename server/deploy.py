@@ -754,6 +754,15 @@ def nginx_text(site):
         # Vite, Angular, CRA…: /assets/ tem o hash no nome, nunca muda nesse endereço
         assets = ('\n    location ^~ /assets/ {\n        try_files $uri =404;\n        expires 1y;\n        add_header Cache-Control "public, immutable" always;'
                   '\n        add_header X-Content-Type-Options nosniff always;\n    }')
+    # o site declarou a sua política (keel.json): cabeçalhos, áreas privadas e 404 a sério, em vez do que é igual para todos
+    from . import webpolicy
+    policy, tail = webpolicy.current(site), ''
+    if policy:
+        fallback = '/index.html' if site['runtime'] == 'app' else static_fallback(site)
+        plain = f'location / {{ {html_expires()}try_files $uri $uri/ {fallback}; }}'
+        if plain in location:
+            headers, main, tail = webpolicy.nginx(policy, html_expires(), https=tunnelled, fallback=fallback)
+            location = location.replace(plain, main)
     from . import offline
     return offline.apply(with_upstreams(site, f'''# Managed by XDC Server. Site: {site['id']}
 server {{
@@ -769,7 +778,7 @@ server {{
     gzip_types text/plain text/css application/javascript application/json application/xml image/svg+xml application/manifest+json;{headers}{private_rules}
     {routes + chr(10) + '    ' if routes else ''}{location}{assets}
     # ficheiros escondidos (.env, .git…) nunca saem; /.well-known/ é público (certificados, security.txt, cartões MCP)
-    location ~ /\\.(?!well-known/) {{ deny all; }}
+    location ~ /\\.(?!well-known/) {{ deny all; }}{tail}
 }}
 '''), site)
 
@@ -1048,6 +1057,12 @@ def deploy(site_id, log):
     public = release / site['public_dir']
     if not public.is_dir() or not public.resolve().is_relative_to(release.resolve()):
         raise RuntimeError(f"O diretório público «{site['public_dir']}» não existe ou sai da release. Confirma a pasta gerada pelo build.")
+    from . import webpolicy
+    try:
+        if webpolicy.load(site, release):
+            log(f'Política do site ({webpolicy.FILE}): cabeçalhos de segurança, áreas privadas e página 404 aplicados no Nginx.')
+    except ValueError as exc:
+        raise RuntimeError(f'{exc} A versão nova NÃO entrou no ar e a anterior continua a funcionar.') from None
     previous = (base / 'current').resolve() if (base / 'current').exists() else None
     run_release_command(site, release, log)        # migrações e afins: antes de a versão nova entrar no ar (falha = nada muda)
     try:
@@ -1066,6 +1081,7 @@ def deploy(site_id, log):
     except Exception:
         if previous:
             switch(base / 'current', previous)
+            restore_policy(site, release, previous, log)
             if units(site):
                 for unit in units(site):
                     system.run(['systemctl', 'restart', unit], check=False)
@@ -1112,6 +1128,16 @@ def deploy(site_id, log):
     log(f"Release publicada: {commit[:12]} · {info.get('message', '')}")
 
 
+def restore_policy(site, failed, active, log):
+    """De volta a uma release com outra política (ou sem nenhuma): o Nginx volta a ser escrito a partir da que está no ar."""
+    from . import webpolicy
+    if webpolicy.differs(site, failed, active):
+        try:
+            publish_nginx(site)
+        except Exception as exc:
+            log(f'Aviso: não consegui repor a configuração do Nginx da versão anterior ({exc}).')
+
+
 def rollback(site_id, log):
     system.require_linux()
     site = store.site(site_id)
@@ -1132,10 +1158,14 @@ def rollback(site_id, log):
             docker_up(site, previous, log)
         for unit in [] if stopped else units(site):
             system.run(['systemctl', 'restart', unit])
+        from . import webpolicy
+        if webpolicy.differs(site, current, previous):
+            publish_nginx(site)
         system.run(['nginx', '-t'])
         system.run(['systemctl', 'reload', 'nginx'])
     except Exception:
         switch(base / 'current', current)
+        restore_policy(site, previous, current, log)
         if units(site):
             for unit in units(site):
                 system.run(['systemctl', 'restart', unit], check=False)

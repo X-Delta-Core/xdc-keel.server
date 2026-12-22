@@ -52,6 +52,8 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 
 ## 0.9.3 · 2026-12-12
 
+**New: a site can declare its own web policy** (`keel.json` next to the site's `package.json`; `server/webpolicy.py`). The static part of a full application had no security headers at all, and every unknown address answered 200 with the home page. A site can now ask for a Content-Security-Policy (with a per-request nonce, so scripts injected by Cloudflare keep working), HSTS, `noindex` private areas served from an empty page, and real 404s. Values come from a closed list, because the file ends up in the Nginx configuration: a wrong one stops the deploy before the new version goes live. Without the file nothing changes, an API on the same domain keeps its own headers, and rollbacks and previews use the policy of their own release.
+
 **Fixed: old pages after a deploy.** HTML served by Nginx (static sites and the static part of full applications) had no `Cache-Control`, so browsers kept it by guesswork and could open the previous version after a deploy. It is now sent with `no-cache` (revalidated, 304 when unchanged); hashed files in `/assets/` keep their one-year cache. Each site gets it on its next deploy.
 
 **Fixed: ASP.NET check and deploys as an isolated user.** `dotnet publish` failed with `IOException … 'NuGet-Migrations'` when run by a user other than the one that first used the SDK (shared named mutex in `/tmp`). Each build user now gets its own `TMPDIR` and the SDK first-run step is skipped.

@@ -186,6 +186,8 @@ def view_of(site, rec):
     view.update(access='domain', domain=rec['host'], ip_port=None, offline=False)
     view.update(rec.get('learned') or {})
     if rec['kind'] == 'release':
+        if rec.get('release'):
+            view['release_root'] = rec['release']      # a política (keel.json) é a da release, não a da versão no ar
         if site.get('runtime') == 'app':
             for component in view.get('components') or []:
                 if component['id'] in (rec.get('ports') or {}):

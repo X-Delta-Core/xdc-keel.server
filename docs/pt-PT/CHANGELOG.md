@@ -50,6 +50,8 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 <a name="unreleased"></a>
 <img src="../assets/v1/cl-unreleased-pt.svg" width="100%" alt="Por lançar — Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil"/>
 
+**Novo: um site pode declarar a sua política web** (`keel.json` ao lado do `package.json` do site; `server/webpolicy.py`). A parte estática de uma aplicação completa não levava cabeçalhos de segurança, e qualquer endereço desconhecido respondia 200 com a página inicial. Um site pode agora pedir uma Content-Security-Policy (com nonce por pedido, para os scripts injetados pela Cloudflare continuarem a funcionar), HSTS, áreas privadas com `noindex` servidas de uma página vazia, e 404 a sério. Os valores vêm de uma lista fechada, porque o ficheiro acaba na configuração do Nginx: um valor errado trava o deploy antes de a versão nova entrar no ar. Sem o ficheiro nada muda, uma API no mesmo domínio mantém os seus cabeçalhos, e os rollbacks e as pré-visualizações usam a política da sua própria versão.
+
 **Corrigido: páginas antigas depois de um deploy.** O HTML servido pelo Nginx (sites estáticos e a parte estática das aplicações completas) ia sem `Cache-Control`: os browsers guardavam-no por palpite e podiam abrir a versão anterior depois de um deploy. Agora vai com `no-cache` (confirmado a cada visita, 304 se não mudou); os ficheiros com hash em `/assets/` mantêm a cache de um ano. Cada site recebe-o no próximo deploy.
 
 **O nome passa a XDC Keel**
