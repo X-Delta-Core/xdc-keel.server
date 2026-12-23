@@ -223,10 +223,10 @@ def _save(**changes):
 
 def _alert(subject, body):
     try:
-        from . import alerts
+        from . import alerts, notify
         cfg = alerts.config()
         if cfg.get('enabled'):
-            alerts.dispatch(subject, body, cfg)
+            alerts.dispatch(subject, body, cfg, event=notify.event('server', subject, body, 'warning'))
     except Exception:
         pass
     store.audit('restart.alert', subject)

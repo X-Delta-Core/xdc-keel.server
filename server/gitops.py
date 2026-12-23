@@ -613,6 +613,19 @@ def _restart(log):
         log('Reinício agendado para daqui a 1 s: o painel e o ecrã do monitor voltam a ligar sozinhos.')
 
 
+def _announce(title, level, target=None, url=''):
+    """Avisa os webhooks. O painel reinicia a seguir: o aviso fica na fila em disco e sai antes ou logo depois do arranque."""
+    try:
+        from . import notify
+        version = re.search(r"^VERSION = '([^']+)'", (PANEL_ROOT / 'server' / 'app.py').read_text(encoding='utf-8'), re.M)
+        fields = [('Versão', version[1] if version else '')]
+        if target:
+            fields += [('Commit', f"{target['sha'][:7]} · {(target.get('message') or '').splitlines()[0] if target.get('message') else ''}".rstrip(' ·'), url), ('Autor', target.get('author') or '')]
+        notify.emit(notify.event('update.installed', title, 'O painel reinicia e volta sozinho em poucos segundos.', level, fields=fields, links=[('Ver alterações', url)] if url else []))
+    except Exception:
+        pass
+
+
 def panel_apply(log, sha=None):
     system.require_linux()
     cfg = panel_config()
@@ -668,6 +681,7 @@ def panel_apply(log, sha=None):
         shutil.rmtree(staging, ignore_errors=True)
     store.set_setting('panel:status', None)
     store.audit('panel.updated', target['sha'][:12])
+    _announce('Painel atualizado', 'success', target, f"https://github.com/{owner}/{repo}/commit/{target['sha']}")
     log(f"Atualizado para {target['sha'][:12]}.")
     _restart(log)
 
@@ -691,6 +705,7 @@ def panel_rollback(name, log):
     _restore(store.DATA / 'panel-backups' / name, log)
     store.set_setting('panel:status', None)
     store.audit('panel.rollback', name)
+    _announce('Painel: versão anterior reposta', 'warning')
     log('Versão anterior reposta.')
     _restart(log)
 
@@ -728,15 +743,24 @@ def watch_once(enqueue):
         if not p.get('repository') or not p.get('deployed_at'):
             continue
         st = project_status(kind, p)
-        if st.get('behind') and p.get('auto_deploy') and st.get('remote', {}).get('sha') != p.get('auto_deployed_sha'):
-            p['auto_deployed_sha'] = st['remote']['sha']
+        sha = (st.get('remote') or {}).get('sha')
+        # `rejected_sha`: o commit de onde se voltou atrás; fica de fora até haver outro, senão a automação desfazia o «Voltar atrás»
+        if not (st.get('behind') and p.get('auto_deploy') and sha) or sha in (p.get('auto_deployed_sha'), p.get('rejected_sha')):
+            continue
+        what = f"{kind}.{p['id']}.deploy"
+        if store.query("SELECT id FROM jobs WHERE kind=? AND status IN ('queued','running') LIMIT 1", (what,)):
+            continue        # já há uma publicação em curso, talvez de um commit anterior: volta-se a ver na próxima passagem
+        write = {'site': store.save_site, 'adopted': adopt.save, 'api': apis.save}[kind]
+        tried, p['auto_deployed_sha'] = p.get('auto_deployed_sha'), sha
+        write(p)
+        try:
             if kind == 'site':
-                store.save_site(p)
                 from . import deployhistory
-                deployhistory.queue(enqueue, f"site.{p['id']}.deploy", p['id'], 'auto', lambda log, i=p['id']: deploy.deploy(i, log), 'automático', unique=True)
+                deployhistory.queue(enqueue, what, p['id'], 'auto', lambda log, i=p['id']: deploy.deploy(i, log), 'automático', unique=True)
             elif kind == 'adopted':
-                adopt.save(p)
-                enqueue(f"adopted.{p['id']}.deploy", lambda log, i=p['id']: adopt.deploy(i, log), unique=True)
+                enqueue(what, lambda log, i=p['id']: adopt.deploy(i, log), unique=True)
             else:
-                apis.save(p)
-                enqueue(f"api.{p['id']}.deploy", lambda log, i=p['id']: apis.deploy_api(i, log))
+                enqueue(what, lambda log, i=p['id']: apis.deploy_api(i, log), unique=True)
+        except Exception:       # a fila recusou (cheia): este commit continua por publicar
+            p['auto_deployed_sha'] = tried
+            write(p)

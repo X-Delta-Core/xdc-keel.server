@@ -302,6 +302,7 @@ const SettingsTabs = {
     const cur = Theme.current(), b = Brand.data, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     return setCard('Aparência', [
       setRow('Claro ou escuro', '«Automático» segue o sistema operativo (claro de dia, escuro à noite, se o tiveres assim). Vale para todas as cores.', Theme.modeSwitch()),
+      setRow('Menu lateral', 'Só ícones (abre ao passar o rato) ou sempre aberto, com o nome de cada página. No telemóvel o menu abre pelo botão do topo.', seg([['rail', 'Só ícones'], ['pinned', 'Com nomes']], document.documentElement.classList.contains('side-pinned') ? 'pinned' : 'rail', 'side-menu', 'menu')),
     ], '')
       + setCard('Cor de destaque', [
       `<div class="set-block"><div class="theme-grid">${THEMES.map(([id, l, c]) => `<button class="theme-card ${id === cur ? 'on' : ''}" data-action="theme" data-theme="${id}"><span class="prev ${id === 'claro' ? 'light' : ''}" data-sw="${c}"><i></i><b></b></span>${l}</button>`).join('')}<button class="theme-card ${cur === 'custom' ? 'on' : ''}" data-action="theme-custom"><span class="prev" data-sw="${esc(Theme.accent())}"><i></i><b></b></span>Personalizado…</button></div></div>`,

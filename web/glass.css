@@ -179,7 +179,7 @@ tbody tr:hover { background: color-mix(in srgb, #fff 4%, transparent); }
 .theme-card:hover, .choice:hover { transform: translateY(-1px); }
 .theme-card.on { box-shadow: 0 0 0 2px var(--acc), 0 12px 28px -14px var(--acc-glow); background: var(--brand-soft); }
 .notice { border-radius: 16px; }
-.update-banner { border: 0; border-radius: var(--r-card); box-shadow: var(--lift); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); background: linear-gradient(90deg, var(--brand-soft), transparent 70%), var(--glass); }
+.new-version { border: 0; border-radius: var(--r-card); box-shadow: var(--lift); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); background: linear-gradient(90deg, var(--brand-soft), transparent 70%), var(--glass); }
 
 /* ---------- barras de deslocação discretas ---------- */
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, #fff 18%, transparent) transparent; }
@@ -200,9 +200,12 @@ dialog.ui-dialog.tour-on .modal-head { border-radius: 26px 26px 0 0; }
 @media (max-width: 760px) {
   :root { --r-card: 18px; }
   .tabs { display: flex; overflow-x: auto; }
-  .update-banner { gap: 10px 12px; }
-  .update-banner .grow2 { flex: 1 1 0; min-width: 160px; }
-  .update-banner .button { flex: 1 1 40%; justify-content: center; }
+  /* ícone, texto e fechar na mesma linha; os dois botões por baixo */
+  .new-version { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; padding: 10px 10px 12px 14px; }
+  .new-version > .icon-button { grid-area: 1 / 3; align-self: start; margin: -4px -4px 0 0; }
+  .new-version small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .new-version .nv-actions { grid-column: 1 / -1; }
+  .new-version .nv-actions .button { flex: 1 1 0; justify-content: center; }
   dialog.ui-dialog, dialog.ui-dialog.drawer { border-radius: 22px 22px 0 0; }
   h1 { font-size: 1.5rem; }
 }

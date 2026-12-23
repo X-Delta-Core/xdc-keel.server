@@ -48,7 +48,7 @@ def rules(text, prefix='/'):
                 re.compile(m['rx'])
             except re.error:
                 continue
-            if '"' not in m['rx'] and '{' not in m['rx'] and ';' not in m['rx']:
+            if '"' not in m['rx'] and '{' not in m['rx'] and ';' not in m['rx'] and m['rx'].isprintable():
                 out.append(('regex', m['rx'], 403))
     return out
 
@@ -77,12 +77,23 @@ def collect(public: Path, depth=3):
     return out
 
 
+PLAIN = re.compile(r'[A-Za-z0-9_./~-]+')
+
+
+def _quoted(path):
+    """O nome da pasta vem do site e entra no ficheiro do Nginx: fora do habitual vai entre aspas e escapado, para ser sempre um nome e
+    nunca uma regra. Com caracteres de controlo recusa-se: saltar a pasta deixava público o que o .htaccess fechava."""
+    if re.search(r'[\x00-\x1f\x7f]', path):
+        raise RuntimeError(f'O .htaccess fecha uma pasta com um nome inválido ({path[:80]!r}). Muda-lhe o nome e publica de novo.')
+    return path if PLAIN.fullmatch(path) else '"' + path.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
 def nginx(items):
     """Blocos location. `^~` ganha às regex (incluindo a do PHP): nem um .php dentro de uma pasta bloqueada corre."""
     lines = []
     for kind, target, status in items:
         if kind == 'dir':
-            lines.append(f'location = {target} {{ return {status}; }}\n    location ^~ {target}/ {{ return {status}; }}')
+            lines.append(f'location = {_quoted(target)} {{ return {status}; }}\n    location ^~ {_quoted(target + "/")} {{ return {status}; }}')
         else:
             pattern = target.lstrip('^').rstrip('$')
             lines.append(f'location ~ "(^|/){pattern}$" {{ return {status}; }}')

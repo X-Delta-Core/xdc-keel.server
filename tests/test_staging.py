@@ -205,7 +205,7 @@ class LifecycleTests(Clean):
         for patcher in (patch.object(deploy, 'ROOT', self.root), patch.object(system, 'require_linux', lambda: None),
                         patch.object(system, 'run', lambda *a, **k: self.calls.append(a[0]) or ''),
                         patch.object(deploy, 'switch', self.switch), patch.object(deploy, 'refresh_routes_to', lambda *a: None),
-                        patch.object(deploy, 'verify_published', lambda *a: None), patch.object(deploy, 'prune_releases', lambda *a: None),
+                        patch.object(deploy, 'verify_published', lambda *a: None), patch.object(deploy, 'prune_releases', lambda *a, **k: None),
                         patch('server.cfmanage.purge_after_deploy', lambda *a: None), patch('server.previews.schedule', lambda *a, **k: None)):
             patcher.start()
             self.addCleanup(patcher.stop)

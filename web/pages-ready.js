@@ -10,15 +10,17 @@ const agoDays = t => t ? fmt.ago(t) : '—';
 const daysAgo = n => !n ? 'hoje' : n === 1 ? 'ontem' : `há ${n} dias`;          // nunca «há 0 dias»
 
 const Ready = {
+  tone: part => part.done >= part.total ? 'ok' : 'warn',
   /** Faixa da Visão geral: «Servidor pronto: X de Y», o vigia externo e o último restauro testado. */
   strip(s) {
     if (!s || !s.total) return '';
-    const pct = Math.round(100 * s.done / s.total), tone = pct >= 100 ? 'ok' : pct >= 60 ? 'warn' : 'bad';
+    // o que conta é o obrigatório; o recomendado aparece ao lado, sem alarme
+    const req = s.required || s, rec = s.recommended, pct = req.total ? Math.round(100 * req.done / req.total) : 100, tone = Ready.tone(req);
     const hb = s.heartbeat, rt = s.restore;
     const hbText = !hb || !hb.mode ? badge('warn', 'Desligado') : hb.level === 'ok' ? badge('ok', 'A vigiar') : hb.level === 'pending' ? badge('info', 'A ligar') : badge('bad', 'Sem sinal');
     const rtText = !rt || !rt.last ? badge('warn', 'Nunca testado') : `${rt.ok ? badge(rt.stale ? 'warn' : 'ok', 'OK') : badge('bad', 'Falhou')} <small class="muted">${daysAgo(rt.days)}</small>`;
     const next = (s.pending || []).map(p => `<a class="chip" href="#ready/${esc(p.id)}">${esc(p.title)}</a>`).join('');
-    return `<section class="panel ready-strip"><a class="ready-score ${tone}" href="#ready" aria-label="Servidor pronto: ${s.done} de ${s.total}"><small>Servidor pronto</small><strong><span data-tween>${s.done}</span> de ${s.total}</strong><span class="sb-meter ${tone}"><i data-w="${pct}"></i></span></a>`
+    return `<section class="panel ready-strip"><a class="ready-score ${tone}" href="#ready" aria-label="Obrigatório: ${req.done} de ${req.total}"><small>Obrigatório feito</small><strong><span data-tween>${req.done}</span> de ${req.total}</strong><span class="sb-meter ${tone}"><i data-w="${pct}"></i></span>${rec?.total ? `<small>Recomendado: ${rec.done} de ${rec.total}</small>` : ''}</a>`
       + `<div class="ready-facts"><div><small>Vigia externo</small><span>${hbText}</span></div><div><small>Último restauro testado</small><span>${rtText}</span></div></div>`
       + `<div class="ready-next">${next ? `<small>A seguir</small><div class="row wrap">${next}</div>` : `<small>Tudo feito</small><p class="muted">O servidor cumpre todos os passos que escolheste.</p>`}</div>`
       + `<a class="button sm" href="#ready">${icon('shield-check')}${s.done < s.total ? 'Continuar' : 'Rever'}</a></section>`;
@@ -33,21 +35,25 @@ Pages.ready = {
   title: 'Servidor pronto',
   async render(ctx) {
     const data = await api('/ready', { force: true });
+    data.steps = [...data.steps.filter(s => s.required), ...data.steps.filter(s => !s.required)];      // o obrigatório primeiro, também no «Seguinte»
     const pick = data.steps.some(s => s.id === ctx.id) ? ctx.id : (ctx.state.pick && data.steps.some(s => s.id === ctx.state.pick) ? ctx.state.pick : data.current || data.steps[0].id);
     ctx.state = { data, pick };
     return Pages.ready.html(ctx);
   },
   html(ctx) {
-    const { data, pick } = ctx.state, sc = data.score, pct = sc.total ? Math.round(100 * sc.done / sc.total) : 0;
+    const { data, pick } = ctx.state, sc = data.score, req = sc.required, rec = sc.recommended;
+    const share = p => p.total ? Math.round(100 * p.done / p.total) : 100;
     const step = data.steps.find(s => s.id === pick) || data.steps[0], idx = data.steps.indexOf(step);
-    const list = data.steps.map((s, i) => { const [tone, label, ico] = readyState(s); return `<button type="button" class="ready-item ${s.id === step.id ? 'active' : ''} ${tone}" data-action="ready-pick" data-id="${esc(s.id)}" ${s.id === step.id ? 'aria-current="step"' : ''}><span class="ready-dot ${tone}">${s.status === 'ok' ? icon('check') : `<b>${i + 1}</b>`}</span><span><strong>${esc(s.title)}</strong><small>${esc(label)}</small></span></button>`; }).join('');
+    const item = s => { const i = data.steps.indexOf(s), [tone, label] = readyState(s); return `<button type="button" class="ready-item ${s.id === step.id ? 'active' : ''} ${tone}" data-action="ready-pick" data-id="${esc(s.id)}" ${s.id === step.id ? 'aria-current="step"' : ''}><span class="ready-dot ${tone}">${s.status === 'ok' ? icon('check') : `<b>${i + 1}</b>`}</span><span><strong>${esc(s.title)}</strong><small>${esc(label)}</small></span></button>`; };
+    const list = [['Obrigatório', data.steps.filter(s => s.required)], ['Recomendado', data.steps.filter(s => !s.required)]].filter(([, rows]) => rows.length)
+      .map(([title, rows]) => `<h2 class="ready-group">${title}</h2>${rows.map(item).join('')}`).join('');
     const [tone, label] = readyState(step), act = step.action;
     const doIt = act && step.status !== 'ok' && step.status !== 'na' ? `<button type="button" class="button primary" data-action="ready-do" data-id="${esc(step.id)}">${icon(act.kind === 'link' ? 'arrow-right' : act.kind === 'confirm' ? 'check' : act.kind === 'recheck' ? 'refresh' : 'zap')}${esc(act.kind === 'link' ? act.label : act.kind === 'confirm' || act.kind === 'recheck' ? act.label : 'Fazer agora: ' + act.label)}</button>` : '';
     const skip = step.status === 'ok' || step.status === 'na' ? '' : step.skipped ? H.btn('Retomar este passo', 'ready-skip', 'refresh', '', `data-id="${esc(step.id)}" data-skip="0"`) : H.btn('Saltar', 'ready-skip', 'chevrons-left', 'ghost', `data-id="${esc(step.id)}" data-skip="1"`);
     const nav = `<div class="row">${idx > 0 ? `<button type="button" class="button sm ghost" data-action="ready-pick" data-id="${esc(data.steps[idx - 1].id)}">${icon('arrow-left')}Anterior</button>` : ''}<span class="spacer"></span>${idx < data.steps.length - 1 ? `<button type="button" class="button sm ghost" data-action="ready-pick" data-id="${esc(data.steps[idx + 1].id)}">Seguinte${icon('arrow-right')}</button>` : ''}</div>`;
     const confirm = act?.confirm?.length ? `<div class="ready-plan"><small>O que acontece quando carregas em «Fazer agora»</small><ul>${act.confirm.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : '';
     return H.head('Pôr o servidor pronto', 'Passo a passo, o que falta para este servidor ficar seguro e autónomo. Cada passo mostra o estado real; nada é aplicado sem confirmares. Podes sair e voltar: o painel lembra-se de onde ficaste.', H.btn('Verificar de novo', 'ready-refresh', 'refresh'))
-      + `<div class="statusbar panel"><div class="sb-item"><small>Servidor pronto</small><strong class="${pct >= 100 ? 'ok' : pct >= 60 ? 'warn' : 'bad'}">${sc.done} de ${sc.total}</strong><span class="sb-meter ${pct >= 100 ? 'ok' : pct >= 60 ? 'warn' : 'bad'}"><i data-w="${pct}"></i></span></div><div class="sb-item"><small>Por fazer</small><strong>${sc.total - sc.done}</strong><span class="sb-sub">${sc.skipped ? `${sc.skipped} saltado(s)` : 'nenhum saltado'}</span></div><div class="sb-item"><small>Não se aplicam</small><strong>${sc.na}</strong><span class="sb-sub">neste sistema</span></div></div>`
+      + `<div class="statusbar panel"><div class="sb-item"><small>Obrigatório</small><strong class="${Ready.tone(req)}">${req.done} de ${req.total}</strong><span class="sb-meter ${Ready.tone(req)}"><i data-w="${share(req)}"></i></span></div><div class="sb-item"><small>Recomendado</small><strong>${rec.done} de ${rec.total}</strong><span class="sb-meter"><i data-w="${share(rec)}"></i></span></div><div class="sb-item"><small>Saltados</small><strong>${sc.skipped}</strong><span class="sb-sub">por escolha tua</span></div><div class="sb-item"><small>Não se aplicam</small><strong>${sc.na}</strong><span class="sb-sub">neste sistema</span></div></div>`
       + `<div class="row-wrap top"><nav class="panel side-col ready-list" aria-label="Passos">${list}</nav>`
       + `<section class="panel grow pad stack ready-detail"><div class="row wrap"><div class="grow2"><small class="muted">Passo ${idx + 1} de ${data.steps.length}</small><h2>${esc(step.title)}</h2></div>${badge(tone, label)}</div>`
       + `<div class="ready-why">${icon('warning')}<div><strong>Porque importa</strong><p>${esc(step.risk)}</p></div></div>`

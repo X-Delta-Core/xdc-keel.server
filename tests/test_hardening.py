@@ -111,7 +111,7 @@ class Visits(unittest.TestCase):
         stamp = lambda ago, fmt: time.strftime(fmt, time.localtime(time.time() - ago))
         line = lambda ago, ip, path: f'{ip} - - [{stamp(ago, "%d/%b/%Y:%H:%M:%S %z")}] "GET {path} HTTP/1.1" 200 512 "-" "Mozilla/5.0 Firefox/130"\n'
         (logs / 'xdc-loja.access.log').write_text(line(600, '1.2.3.4', '/'), encoding='utf-8')
-        (logs / 'xdc-sub-loja.exemplo.pt.access.log').write_text(line(500, '5.6.7.8', '/produtos') + line(400, '5.6.7.8', '/carrinho'), encoding='utf-8')
+        (logs / 'xdc-sub-loja.exemplo.pt.access.log').write_text(line(401, '5.6.7.8', '/produtos') + line(400, '5.6.7.8', '/carrinho'), encoding='utf-8')
         (logs / 'xdc-sub-outro.exemplo.pt.access.log').write_text(line(300, '9.9.9.9', '/'), encoding='utf-8')
         subs = [{'name': 'loja.exemplo.pt', 'site': 'loja'}, {'name': 'outro.exemplo.pt', 'site': 'outro-site'}]
         with patch.object(features, 'NGINX_LOGS', logs), patch.object(zones, 'subdomains', lambda: subs):

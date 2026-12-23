@@ -17,6 +17,7 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 
 | Version | Date | Highlight |
 |---|---|---|
+| [0.9.4](#v0-9-4) | 2026-12-23 | Stronger walls between a site and the server, a «Go back» that checks itself, and numbers that say what is true |
 | [0.9.3](#unreleased) | 2026-12-12 | Safe restart with backup, network failover (cable, Wi-Fi, 4G/5G), automatic e-mail, new name and pairing with the Vigil app |
 | [0.9.1](#v0-9-1) | 2026-12-06 | Visits for every site, video calls that work on any network, and each site state with its own words |
 | [0.9.0](#v0-9-0) | 2026-12-06 | See the state and act without searching |
@@ -46,6 +47,52 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 | [0.1.0](#v0-1-0) | 2026-11-30 | First version: live overview, sites and APIs from GitHub, domains and SSL, and self-updates |
 
 </details>
+
+<a name="v0-9-4"></a>
+
+## 0.9.4 · 2026-12-23
+
+**Security**
+- **A site can no longer influence the server through its own folder.** The panel stops following links when it changes owners, permissions or files there (`server/safefs.py`). Names that come from a repository are checked before they reach systemd or Nginx.
+- **Docker Compose files are read against a closed list.** An option the panel does not know is refused, and so are builds, secrets and mounts outside the project. Compose no longer sees the panel's own environment.
+- **Your password (and 2FA code) is asked again** to create an administrator, promote someone, change a password or reset 2FA. A forgotten open session is no longer enough.
+- **Failed sign-ins are recorded** in the Audit log, and several in one hour raise an alert.
+- **Every Node.js, Python and .NET project has a memory and processor limit.** Automatic by default, editable on the project page. If the project does not start with a new limit, the previous one comes back. Limits reach each project on its next deploy or restart.
+- **`.env` files and private keys are for administrators only**, also in the file manager. The panel's own folder can no longer be published or managed as a project.
+
+**Deploys and backups**
+- **«Go back» only finishes when the previous version answers.** It also restores how that version started. If it does not answer, the current one stays live. Automatic deploys no longer undo it: they wait for a newer commit.
+- **A push during a deploy is no longer lost**, and a commit the queue refused is tried again.
+- **Cleaning up never removes the last good version**, and a failed build leaves nothing on disk.
+- **A partial backup counts as failed** and raises an alert. Manual backups and the copy made before emptying a database can now be restored over a database that already has tables.
+
+**Honest numbers**
+- Visits count people opening pages. API calls, apps and the panel's own checks are left out, from this version on. A site switched off on purpose no longer shows server errors.
+- «With HTTPS» and «Subdomains» include projects behind Cloudflare Tunnel. There is one count of open ports: the ones the firewall really lets through.
+- «Up to date» now covers the panel and the operating system. What the panel cannot read says so, instead of looking fine. This includes SSH keys, which are now read correctly under systemd isolation.
+
+**Interface**
+- «Server ready» separates required from recommended steps. Alerts that are set up but switched off show a warning and one button to turn them on.
+- Project cards show the full address, with the actions below it. The side menu has no repeated icons and can stay open with names (*Settings → Appearance*).
+- Fixed: «New user» in *Settings → Users* opened the form for Linux accounts, so panel accounts could not be created there.
+- On a phone, switches keep their shape and search is a button beside the other actions.
+- The operations list loads without the full logs, which come when you open one.
+- Every page was checked in light and dark, on a computer and at phone width: text contrast, text size and touch areas. The «new version» notice is shorter on a phone and no longer uses a name that ad blockers hide.
+
+- One design for every control: lists, checkboxes, switches, dates, files, sliders and choice cards look the same on every page and in every dialog. The browser's own ones are gone.
+
+**Connections**
+- **Cable, Wi-Fi, 4G/5G dongle and phone on one page** (*Network → Connections and failover*), in the order you choose. When the one in use loses the internet, the server moves to the next and returns when it recovers.
+- **4G/5G dongles that need an APN are now set up in the panel**: operator, PIN, network type and roaming (`server/modem.py`). A step-by-step check says where it stopped, and the last PIN attempt is never used, so the SIM does not lock.
+- **Your own rules**: fast, balanced or relaxed switching, a role for each connection (in order, last resort, left out), a manual choice with an end time, and a failure test that disconnects nothing.
+- **A monthly mobile data limit**, with alerts at 80% and at the end, and the option to stop using it. Backups on mobile data are tested rarely, so they use almost nothing.
+- Fixed: a cable that NetworkManager does not manage is now part of the switching, IPv6 follows the same order, and a Wi-Fi sign-in page no longer counts as internet. The server only moves to a connection that answered.
+
+**Webhooks**
+- **Discord, Slack, Microsoft Teams, ntfy, Gotify or any service that takes JSON**, up to 12 at once. Each one chooses what it receives from 15 events: deployments, sites that go down and recover, panel updates, failed operations, server health, certificates, backups and sign-in attempts.
+- **Discord messages use the new component layout**, with a colour for each state, the project, commit and duration, and links. No Discord application is needed, only the channel's webhook address.
+- **What fails is tried again.** Alerts wait in a queue on disk, respect the service's rate limit and survive a restart. *Latest deliveries* shows the result of each one, and the reason when it fails.
+- Adding a webhook now turns alerts on. Before, a webhook could be set up and tested while the main switch stayed off, and nothing was ever sent. Deployments and panel updates were never sent at all.
 
 <a name="unreleased"></a>
 <img src="docs/assets/v1/cl-unreleased-en.svg" width="100%" alt="Unreleased — New name in the repository and code headers, and pairing with the Vigil app"/>

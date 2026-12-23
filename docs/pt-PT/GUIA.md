@@ -156,7 +156,19 @@ Um terminal completo no navegador (cores, `vim`, `htop`, histórico), com **copi
 
 ### Ligações e failover automático
 
-*Servidor → Ligações* mostra o cabo, o Wi-Fi e o modem 4G/5G USB com estado, IP, gateway, sinal e tráfego. Em **Prioridades** defines a ordem (por exemplo cabo > Wi-Fi > 4G/5G), quantas falhas seguidas provocam a troca e quantos sucessos fazem voltar à principal. Marca **Usar o 4G/5G só como reserva** para poupar dados móveis e define um aviso mensal. **Wi-Fi** lista as redes à volta e liga com palavra-passe; as redes guardadas servem de reserva. Cada troca fica registada e gera um alerta. As alterações pedem a palavra-passe e, se puderem cortar a ligação que estás a usar, são desfeitas sozinhas em 60 s se o painel não confirmar que continua acessível.
+*Rede → Ligações e failover* mostra o cabo, o Wi-Fi, a pen 4G/5G e o telemóvel por ordem de prioridade, e qual está em uso. A troca automática está desligada até a ligares.
+
+- **Mudar a ordem** decide qual vem primeiro. O menu **⋯** de cada ligação define o nome, o tipo e quando a usar: pela ordem, só em último caso ou nunca.
+- **Rapidez** pode ser rápida, equilibrada ou calma. **Opções avançadas** tem os valores exatos: segundos entre testes, falhas até trocar, testes certos até voltar, tempo máximo de resposta e endereços a testar.
+- **Usar** escolhe uma ligação à mão, durante um tempo ou até mudares. Se ela falhar, o servidor passa na mesma à seguinte.
+- **Simular uma falha** trata a ligação em uso como morta durante cerca de um minuto, sem desligar nada.
+- **Procurar Wi-Fi** lista as redes à volta. As redes guardadas têm uma prioridade e voltam a ligar sozinhas.
+
+**Pen 4G/5G.** As pens com página própria (por exemplo, Huawei HiLink) funcionam assim que são encaixadas. As outras precisam de `modemmanager` e `usb-modeswitch` no servidor, e do APN da operadora: *Dados móveis → Configurar* tem os habituais de Portugal e do Brasil, e aceita qualquer outro. O PIN fica num ficheiro que só o root lê. Se algo falhar, a página mostra em que passo parou: pen, SIM, rede, dados ou internet. **Limite** define um valor mensal e se, no fim, o painel avisa ou deixa de usar os dados móveis.
+
+**Telemóvel.** Ativa a partilha de internet por USB no telemóvel e liga-o por cabo: aparece sozinho. Por Bluetooth, emparelha-o primeiro com o servidor.
+
+Cada troca fica registada e, se quiseres, gera um alerta. As alterações pedem a palavra-passe e, se puderem cortar a ligação que estás a usar, são desfeitas sozinhas em 60 s se o painel não confirmar que continua acessível.
 
 ### Segurança do acesso ao painel
 

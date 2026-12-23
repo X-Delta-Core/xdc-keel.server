@@ -121,17 +121,6 @@ def current(site):
         return None
 
 
-def differs(site, one, other):
-    """As duas releases pedem configurações diferentes ao Nginx? (ao voltar atrás é preciso reescrevê-la)"""
-    found = []
-    for release in (one, other):
-        try:
-            found.append(load(site, release))
-        except (OSError, ValueError):
-            found.append(None)
-    return found[0] != found[1]
-
-
 def csp_text(policy):
     parts = []
     for name, sources in policy['csp'].items():

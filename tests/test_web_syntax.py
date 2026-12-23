@@ -25,6 +25,17 @@ class WebEncodingTests(unittest.TestCase):
                 bad.append(f'{path.relative_to(WEB)}:{line}: acentos estragados ({found.group(0)!r})')
         self.assertEqual(bad, [])
 
+    def test_every_action_has_one_owner(self):
+        # Dois ficheiros com a mesma ação: ganha o último, sem erro. Foi assim que «Novo utilizador» do painel abria o das contas Linux.
+        seen, bad = {}, []
+        for path in sorted(WEB.glob('*.js')):
+            for name in re.findall(r"(?m)^\s{2,6}(?:async )?'([a-z0-9]+(?:-[a-z0-9]+)+)'(?:\s*:\s*(?:async\s*)?(?:\(|\w+\s*=>)|\()", path.read_text(encoding='utf-8')):
+                if name in seen:
+                    bad.append(f'{name}: {seen[name]} e {path.name}')
+                seen[name] = path.name
+        self.assertGreater(len(seen), 200)
+        self.assertEqual(bad, [])
+
     def test_vigil_and_private_network_tabs_join_their_group(self):
         group = "'Acesso e segurança'"
         for name in ('vigil.js', 'privatenet.js'):

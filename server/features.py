@@ -309,6 +309,23 @@ OUTBOUND_TUNNELS = {'cloudflared', 'tailscaled'}
 
 
 @router.get('/ports')
+def ports_view():
+    """As portas à escuta e, em cada uma, se a firewall a deixa abrir de fora (`open`): escutar em todas as interfaces não é estar aberta."""
+    from . import fwaccess
+    rows = ports()
+    try:
+        fw, networks = firewall_view(), fwaccess.local_networks()
+    except Exception:
+        return [{**r, 'open': None} for r in rows]
+    for r in rows:
+        if r['exposure'] == 'public':
+            r['access'] = fwaccess.level(fw['rules'], r['port'], r['proto'].lower(), fw['active'], fw['defaults'].get('incoming'), networks)
+        else:
+            r['access'] = 'all' if r['exposure'] == 'docker' else 'none'      # o Docker abre as portas por cima da firewall
+        r['open'] = r['access'] != 'none'
+    return rows
+
+
 def ports():
     rows = {}
     try:
@@ -534,8 +551,6 @@ def db_users(engine: str, db: str):
 
 # ---------------------------------------------------------------- site analytics and logs
 LOG_LINE = re.compile(r'^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"')
-ASSET = re.compile(r'\.(?:js|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map|avif|mp4)(?:\?|$)', re.I)
-BOT = re.compile(r'bot|crawl|spider|slurp|curl|wget|python|monitor|uptime|headless', re.I)
 
 
 def _tail(path, max_bytes=40_000_000):
@@ -572,6 +587,8 @@ def access_logs(site_id):
 
 
 def analytics(site_id, hours):
+    from .siteanalytics import is_error, is_page
+    offline = bool((store.site(site_id) or {}).get('offline'))
     lines = []
     for log in access_logs(site_id):
         lines += _tail(f'{log}.1', 15_000_000) + _tail(str(log))
@@ -594,9 +611,9 @@ def analytics(site_id, hours):
         requests += 1
         code = int(m[5])
         status[f'{code // 100}xx'] += 1
-        errors += code >= 500
         ua = m[8]
-        if BOT.search(ua) or m[3] != 'GET' or code >= 400 or ASSET.search(m[4]):
+        errors += is_error(code, ua, offline)
+        if not is_page(m[3], code, m[4], ua):
             continue
         ip = m[1]
         try:
@@ -777,13 +794,16 @@ def domains_all():
 
 @router.get('/domains')
 def domains():
+    from . import tunnel, zones
+    roots = [z['name'] for z in zones.zones_all()]
     sites = {s['id']: s for s in store.sites()}
     certs = {c['name']: c for c in certificates()}
     out = []
     for d in domains_all():
         site = sites.get(d.get('site'))
         cert = next((c for c in certs.values() if d['name'] in c['domains']), None)
-        out.append({**d, 'site_name': site['name'] if site else None, 'runtime': site['runtime'] if site else None,
+        # com Cloudflare Tunnel o HTTPS é da Cloudflare; um projeto num nome por baixo de um domínio principal também é um subdomínio
+        out.append({**d, 'tunnel': bool(d.get('tunnel')) or tunnel.covers(d['name']), 'parent': next((z for z in roots if d['name'].endswith('.' + z)), None), 'site_name': site['name'] if site else None, 'runtime': site['runtime'] if site else None,
                     'path': f"{deploy.ROOT}/{d['site']}/current/{site['public_dir']}" if site and site['runtime'] not in deploy.PROXIED and site['runtime'] != 'app' else (('aplicação completa' if site['runtime'] == 'app' else f"proxy → 127.0.0.1:{site['port']}") if site else None),
                     'certificate': {'expires': cert['expires'], 'days': cert['days']} if cert else None})
     # domínios servidos por proxies que já existiam no servidor (Nginx do sistema ou no Docker): só leitura
@@ -1239,6 +1259,9 @@ def _disk_trend():
     return {'per_day': round(per_day, 3), 'current': ys[-1], 'days_to_90': round(days) if days else None}
 
 
+LOGIN_ALERT = 5        # entradas falhadas na última hora a partir das quais se avisa
+
+
 def notifications():
     from . import apis, gitops
     core = _core()
@@ -1254,7 +1277,7 @@ def notifications():
             st = store.setting(gitops.status_key(kind, p['id']))
             if st and st.get('behind'):
                 ahead = (st.get('compare') or {}).get('ahead_by')
-                add('update', f"{p['name']}: nova versão no GitHub", f"{ahead or 'Novos'} commit(s) em {p.get('branch')} · {st['remote']['message']}", f"#{label}/{p['id']}?tab=git", 'project-update')
+                add('update', f"{p['name']}: nova versão no GitHub", f"{ahead or 'Novos'} commit(s) em {p.get('branch')} · {st['remote']['message']}", f"#{label}/{p['id']}?tab=git", 'project-update', auto=bool(p.get('auto_deploy')))
     for r in system.recommendations(metric):
         if r['level'] == 'warning':
             add('warning', r['title'], r['detail'], '#server', 'metrics')
@@ -1269,6 +1292,10 @@ def notifications():
     if denied:
         add('warning', 'Tentativa de acesso bloqueada pela Vigil', 'Os detalhes estão na Auditoria.', '#settings/auditoria',
             'vigil-access', time=denied[0]['time'])
+    wrong = store.query("SELECT COUNT(*) AS n, MAX(time) AS t FROM audit WHERE action='session.login.failed' AND time>?", (time.time() - 3600,))[0]
+    if wrong['n'] >= LOGIN_ALERT:
+        add('danger', 'Várias entradas falhadas no painel', 'Alguém está a tentar adivinhar uma palavra-passe. A origem está na Auditoria.', '#settings/auditoria',
+            'login-failed', time=wrong['t'])
     for c in certificates():
         if c['days'] is not None and c['days'] < 21:
             add('warning', f"Certificado {c['name']} expira em {c['days']} dias", 'Confirma que o DNS aponta para este servidor e renova.', '#domains/certificados', 'cert')

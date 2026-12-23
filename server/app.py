@@ -26,7 +26,7 @@ from . import accounts, cfaccess, deploy, devaccess, envfile, mailqueue, private
 provenance.enforce()  # assinatura do autor em cada ficheiro: sem ela o painel não arranca (ver LICENSE, secção 2e)
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
-VERSION = '0.9.3'
+VERSION = '0.9.4'
 pool = ThreadPoolExecutor(max_workers=2)
 operation_lock = threading.Lock()
 latest = {}
@@ -255,8 +255,11 @@ async def lifespan(app):
         background.append(asyncio.create_task(mailqueue.loop()))       # 0.9.3: fila de e-mail automático (docs/mail.md)
     from . import visitstats
     background.append(asyncio.create_task(visitstats.loop()))      # 0.9.1: visitas de todos os sites guardadas para sempre
+    from . import notify
+    notify.start()                                                 # 0.9.4: entrega dos avisos por webhook, com novas tentativas
     await asyncio.to_thread(system.host)
     yield
+    notify.stop()
     task.cancel()
     process_task.cancel()
     for t in background:
@@ -398,7 +401,7 @@ async def security(request: Request, call_next):
         if path.startswith('/api/'):
             return JSONResponse({'detail': TUNNEL_HELP, 'tunnel_required': True}, status_code=403)
         from fastapi.responses import HTMLResponse
-        return HTMLResponse(f'<!doctype html><meta charset="utf-8"><title>XDC Control</title><body style="font-family:system-ui;background:#0b0c0f;color:#f2f4f0;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:24px"><h1 style="font-size:22px">Acesso só por túnel SSH</h1><p style="color:#9aa0aa;line-height:1.6">Por segurança, o painel não aceita ligações diretas pela rede.</p><pre style="background:#16181e;padding:14px;border-radius:10px;overflow:auto">ssh -L 8095:127.0.0.1:8095 utilizador@IP-DO-SERVIDOR</pre><p style="color:#9aa0aa">Com o túnel aberto, abre <b>http://127.0.0.1:8095</b> no teu computador.</p></main>', status_code=403)
+        return HTMLResponse(f'<!doctype html><meta charset="utf-8"><title>Keel</title><body style="font-family:system-ui;background:#0b0c0f;color:#f2f4f0;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:560px;padding:24px"><h1 style="font-size:22px">Acesso só por túnel SSH</h1><p style="color:#9aa0aa;line-height:1.6">Por segurança, o painel não aceita ligações diretas pela rede.</p><pre style="background:#16181e;padding:14px;border-radius:10px;overflow:auto">ssh -L 8095:127.0.0.1:8095 utilizador@IP-DO-SERVIDOR</pre><p style="color:#9aa0aa">Com o túnel aberto, abre <b>http://127.0.0.1:8095</b> no teu computador.</p></main>', status_code=403)
     public = path in {'/api/auth/status', '/api/auth/login', '/api/auth/setup', '/api/health', '/api/gateway/auth', '/api/branding', '/api/branding/logo', '/api/branding/logo2', '/api/git/oauth/callback'} or path in devaccess.PUBLIC_PATHS or path.startswith('/api/hooks/') or path.startswith('/api/mail/v1/') or vigil.is_public(path)
     if path.startswith('/api/') and not public:
         token = request.cookies.get('xdc_session', '')
@@ -589,6 +592,23 @@ def setup(data: Credentials, request: Request):
     return session_response(request, store.query('SELECT id FROM users WHERE username=?', (data.username,))[0]['id'])
 
 
+LOGIN_FAILED_KEEP = 300       # por dia: chega para ver um ataque, sem lhe deixar encher a auditoria
+
+
+def login_failed(request, username, reason):
+    """Regista a entrada falhada. O nome só se escreve se a conta existir: há quem escreva a palavra-passe no campo do utilizador."""
+    recent = store.query("SELECT COUNT(*) AS n FROM audit WHERE action='session.login.failed' AND time>?", (time.time() - 86400,))[0]['n']
+    if recent < LOGIN_FAILED_KEEP:
+        store.audit('session.login.failed', f'{client_address(request)} · {reason}', actor=username or '—')
+
+
+def forgive(request, username):
+    """Uma entrada certa não gasta tentativas."""
+    for key in (client_address(request), 'user:' + username.lower()):
+        if attempts.get(key):
+            attempts[key].pop()
+
+
 @app.post('/api/auth/login')
 def login(data: Credentials, request: Request):
     throttle(request)
@@ -597,11 +617,15 @@ def login(data: Credentials, request: Request):
     salt = users[0]['salt'] if users else '00' * 16
     calculated = store.password_hash(data.password, salt)
     if not users or not hmac.compare_digest(calculated, users[0]['password']):
+        login_failed(request, users[0]['username'] if users else None, 'palavra-passe errada' if users else 'utilizador desconhecido')
         raise HTTPException(401, 'Utilizador ou palavra-passe incorretos.')
     if users[0].get('totp_enabled') and not data.otp.strip():
+        forgive(request, data.username)          # a palavra-passe está certa: falta só o código, não é uma tentativa falhada
         return JSONResponse({'detail': 'Indica o código de 6 dígitos da tua aplicação de autenticação.', 'otp_required': True}, status_code=401)
     if not accounts.verify_second_factor(users[0], data.otp):
+        login_failed(request, users[0]['username'], 'código de verificação errado')
         return JSONResponse({'detail': 'Código de verificação incorreto.', 'otp_required': True}, status_code=401)
+    forgive(request, data.username)
     store.execute('UPDATE users SET last_login=? WHERE id=?', (time.time(), users[0]['id']))
     store.audit('session.login', client_address(request), actor=users[0]['username'])
     return session_response(request, users[0]['id'])
@@ -615,15 +639,16 @@ def logout(request: Request):
     return response
 
 
-def running_job(kind):
-    rows = store.query("SELECT id FROM jobs WHERE kind=? AND status IN ('queued','running') ORDER BY created DESC LIMIT 1", (kind,))
+def running_job(kind, states=('queued', 'running')):
+    rows = store.query(f"SELECT id FROM jobs WHERE kind=? AND status IN ({','.join('?' * len(states))}) ORDER BY created DESC LIMIT 1", (kind, *states))
     return rows[0]['id'] if rows else None
 
 
 def enqueue(kind, callback, unique=False):
-    """`unique`: se a mesma operação já está em fila ou a correr, devolve-a em vez de a repetir."""
+    """`unique`: se a mesma operação já está em fila ou a correr, devolve-a em vez de a repetir. Com `'queued'` só conta a que ainda não
+    começou: um push que chega durante uma publicação tem direito à sua, porque a que corre já descarregou o commit anterior."""
     if unique:
-        existing = running_job(kind)
+        existing = running_job(kind, ('queued',) if unique == 'queued' else ('queued', 'running'))
         if existing:
             return {'job_id': existing, 'existing': True}
     pending = store.query("SELECT id FROM jobs WHERE status IN ('queued','running')")
@@ -641,6 +666,7 @@ def enqueue(kind, callback, unique=False):
             if deployhistory.shutting_down.is_set():        # o painel vai reiniciar: fica na fila e o arranque seguinte trata dela
                 return
             store.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+            began, error, info = time.time(), '', None
             try:
                 output = callback(log)
                 if output:
@@ -651,7 +677,7 @@ def enqueue(kind, callback, unique=False):
                 if deployhistory.shutting_down.is_set():    # o systemd também matou os comandos da operação: foi interrompida, não falhou
                     log('Operação interrompida pelo reinício do painel.')
                     return
-                status = 'failed'
+                status, error = 'failed', str(exc)
                 try:
                     from . import explain
                     tail = (store.query('SELECT log FROM jobs WHERE id=?', (job_id,)) or [{'log': ''}])[0]['log'][-6000:]
@@ -661,6 +687,8 @@ def enqueue(kind, callback, unique=False):
                     pass
             store.execute('UPDATE jobs SET status=?,finished=? WHERE id=?', (status, time.time(), job_id))
             store.audit(kind + '.' + status, job_id)
+            from . import notify
+            notify.job_finished(kind, status == 'success', time.time() - began, error, info)      # só escreve na fila: quem entrega é outra linha de execução
             try:
                 from . import features
                 features.invalidate()      # a operação mudou o servidor: o que estava em cache pode já não ser verdade
@@ -670,11 +698,15 @@ def enqueue(kind, callback, unique=False):
     return {'job_id': job_id}
 
 
+# As listas vão sem o registo (chegava a 6 MB por resposta, de 5 em 5 s): o registo pede-se ao abrir a operação.
+JOB_COLUMNS = 'id, kind, status, created, finished, LENGTH(log) AS size'
+
+
 @app.get('/api/overview')
 def overview():
     metric = latest or system.sample()
     return {'metrics': metric, 'host': system.host(), 'recommendations': system.recommendations(metric),
-            'sites_count': len(store.sites()), 'jobs': store.query('SELECT * FROM jobs ORDER BY created DESC LIMIT 5')}
+            'sites_count': len(store.sites()), 'jobs': store.query(f'SELECT {JOB_COLUMNS} FROM jobs ORDER BY created DESC LIMIT 5')}
 
 
 def revision():
@@ -938,7 +970,7 @@ def site_detail(site_id: str):
     from . import tunnel
     return {'site': {**site, 'linked': zones.linked_hosts(site_id)}, 'metrics': deploy.site_metrics(site), 'nginx': deploy.nginx_text(site), 'firewall': fwaccess.site_firewall(site), 'addresses': tunnel.site_addresses(site),
             'webhook_enabled': bool(store.setting('hook:' + site_id)), 'git': store.setting(f'git:status:site:{site_id}'),
-            'jobs': store.query('SELECT * FROM jobs WHERE kind LIKE ? ORDER BY created DESC LIMIT 15', ('site.' + site_id + '.%',))}
+            'jobs': store.query(f'SELECT {JOB_COLUMNS} FROM jobs WHERE kind LIKE ? ORDER BY created DESC LIMIT 15', ('site.' + site_id + '.%',))}
 
 
 class AccessIn(BaseModel):
@@ -1120,7 +1152,7 @@ async def webhook(site_id: str, request: Request):
             raise HTTPException(409, 'Evento já recebido.')
     from . import deployhistory
     pusher = (payload.get('pusher') or {}).get('name') or (payload.get('sender') or {}).get('login') or 'GitHub'
-    return deployhistory.queue(enqueue, f'site.{site_id}.deploy', site_id, 'webhook', lambda log: deploy.deploy(site_id, log), str(pusher)[:60], unique=True)
+    return deployhistory.queue(enqueue, f'site.{site_id}.deploy', site_id, 'webhook', lambda log: deploy.deploy(site_id, log), str(pusher)[:60], unique='queued')
 
 
 @app.get('/api/databases')
@@ -1148,26 +1180,8 @@ def backup(data: BackupRequest):
     if not database:
         raise HTTPException(404, 'Base de dados não encontrada.')
 
-    def perform(log):
-        import subprocess
-        root = store.DATA / 'backups'
-        root.mkdir(mode=0o700, exist_ok=True)
-        filename = root / (data.name + '-' + time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(3) + '.sql')
-        command = ['runuser', '-u', 'postgres', '--', 'pg_dump', '--', data.name] if data.engine == 'PostgreSQL' else [shutil.which('mariadb-dump') or 'mysqldump', '--single-transaction', '--', data.name]
-        if data.container:
-            command = backups.dump_command(data.engine, data.name, data.container, database.get('user'))
-        partial = filename.with_suffix('.partial')
-        try:
-            with partial.open('wb') as file:
-                result = subprocess.run(command, stdout=file, stderr=subprocess.PIPE, timeout=1800)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode(errors='replace')[-4000:])
-            partial.chmod(0o600)
-            partial.replace(filename)
-        finally:
-            partial.unlink(missing_ok=True)
-        log('Backup concluído: ' + filename.name)
-    return enqueue('database.backup.' + data.name, perform)
+    # a mesma cópia que a agenda faz: só essa se repõe por cima de uma base que já tem tabelas
+    return enqueue('database.backup.' + data.name, lambda log: backups.dump(data.engine, data.name, data.container, database.get('user'), log=log))
 
 
 @app.get('/api/backups/{name}')
@@ -1309,6 +1323,55 @@ def site_release_command(site_id: str, data: ReleaseCommandIn):
     return {'ok': True, 'release_command': command, 'release_timeout': data.timeout}
 
 
+class LimitsIn(BaseModel):
+    memory_mb: int | None = Field(None, ge=64)       # vazio: volta ao limite automático
+    cpu: int | None = Field(None, ge=10)             # 100 = um núcleo inteiro
+
+
+@app.get('/api/sites/{site_id}/limits')
+def site_limits_get(site_id: str):
+    site = store.site(site_id)
+    if not site:
+        raise HTTPException(404, 'Site não encontrado.')
+    memory, cores = deploy.machine_size()
+    return {'limits': deploy.limits(site), 'chosen': site.get('limits') or {}, 'default': deploy.default_limits(), 'machine': {'memory_mb': memory, 'cores': cores},
+            'applies': site.get('runtime') in deploy.LIMITED}
+
+
+@app.post('/api/sites/{site_id}/limits')
+def site_limits(site_id: str, data: LimitsIn):
+    """Memória e CPU que este projeto pode usar. Entra já, com um reinício; antes da primeira publicação fica só guardado."""
+    memory, cores = deploy.machine_size()
+    if data.memory_mb and data.memory_mb > memory:
+        raise HTTPException(400, f'Este servidor tem {memory} MB de memória. Escolhe um limite igual ou menor.')
+    if data.cpu and data.cpu > cores * 100:
+        raise HTTPException(400, f'Este servidor tem {cores} núcleos. Escolhe um limite igual ou menor.')
+    with operation_lock:
+        site = store.site(site_id)
+        if not site:
+            raise HTTPException(404, 'Site não encontrado.')
+        if site.get('runtime') not in deploy.LIMITED:
+            raise HTTPException(400, 'Este tipo de projeto não tem um processo próprio gerido pelo painel: não há limite para aplicar.')
+        before = site.get('limits') or {}
+        site['limits'] = {k: v for k, v in (('memory_mb', data.memory_mb), ('cpu', data.cpu)) if v}
+        store.save_site(site)
+    store.audit('site.limits', f"{site_id} · {data.memory_mb or 'auto'} MB · {data.cpu or 'auto'}%")
+
+    def perform(log):
+        try:
+            deploy.restart(store.site(site_id) or site, log)
+        except Exception:
+            fresh = store.site(site_id)
+            if fresh:                  # não arrancou com este limite: volta o anterior, para o site não ficar em baixo
+                log('O projeto não arrancou com este limite. A repor o anterior…')
+                fresh['limits'] = before
+                store.save_site(fresh)
+                deploy.restart(fresh, log)
+            raise
+    job = enqueue(f'site.{site_id}.limits', perform) if site.get('deployed_at') and system.LINUX else None
+    return {'ok': True, 'limits': deploy.limits(site), 'job': job}
+
+
 class SiteEnvironment(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)
     mode: str = Field(default='replace', pattern=r'^(replace|merge)$')
@@ -1382,7 +1445,7 @@ def environment_export(site_id: str, request: Request):
         raise HTTPException(403, 'Só administradores podem exportar as variáveis com os valores.')
     values = deploy.environment(site)
     store.audit('site.environment.exported', f'{site_id} · {len(values)} variáveis', actor=user.get('username') or 'admin')
-    text = f"# {site['name']} ({site_id}) · exportado do XDC Control em {time.strftime('%Y-%m-%d %H:%M')}\n# Contém segredos: guarda-o num local seguro e não o envies para o Git.\n"
+    text = f"# {site['name']} ({site_id}) · exportado do Keel em {time.strftime('%Y-%m-%d %H:%M')}\n# Contém segredos: guarda-o num local seguro e não o envies para o Git.\n"
     text += ''.join(envfile.line(k, v) + '\n' for k, v in values.items())
     return Response(text, media_type='text/plain; charset=utf-8',
                     headers={'Content-Disposition': f'attachment; filename="{site_id}.env"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
@@ -1429,13 +1492,21 @@ def site_files(site_id: str, path: str = ''):
 
 @app.get('/api/jobs')
 def jobs(request: Request):
-    # a página pergunta de 5 em 5 s e a resposta leva os registos completos das últimas 100 operações: quando nada mudou
-    # (o normal) responde-se 304, sem ler nem enviar os registos
-    marks = store.query('SELECT id, status, finished, LENGTH(log) AS size FROM jobs ORDER BY created DESC LIMIT 100')
-    etag = '"' + hashlib.sha256(json.dumps(marks, sort_keys=True).encode()).hexdigest()[:24] + '"'
+    # a página pergunta de 5 em 5 s: vai só a lista, sem os registos, e nem isso quando nada mudou (304)
+    rows = store.query(f'SELECT {JOB_COLUMNS} FROM jobs ORDER BY created DESC LIMIT 100')
+    etag = '"' + hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:24] + '"'
     if request.headers.get('if-none-match') == etag:
         return Response(status_code=304, headers={'ETag': etag})
-    return JSONResponse(store.query('SELECT * FROM jobs ORDER BY created DESC LIMIT 100'), headers={'ETag': etag})
+    return JSONResponse(rows, headers={'ETag': etag})
+
+
+@app.get('/api/jobs/{job_id}')
+def job_detail(job_id: str):
+    """Uma operação com o registo completo (o que se vê ao abri-la)."""
+    rows = store.query('SELECT * FROM jobs WHERE id=?', (job_id,))
+    if not rows:
+        raise HTTPException(404, 'Operação não encontrada.')
+    return rows[0]
 
 
 @app.get('/api/audit')
@@ -1505,8 +1576,9 @@ app.include_router(favicons.router)
 app.include_router(deployhistory.router)
 from . import privateaccess  # noqa: E402  (acesso privado: fora dos caminhos públicos, só pelo túnel)
 app.include_router(privateaccess.router)
-from . import statusstrip  # noqa: E402  (0.9: faixa «Estado do servidor» da Visão geral)
+from . import notify, statusstrip  # noqa: E402  (0.9: faixa «Estado do servidor» da Visão geral)
 app.include_router(statusstrip.router)
+app.include_router(notify.router)       # webhooks: Discord, Slack, Teams, ntfy, Gotify e genérico
 app.include_router(vigil.router)   # aplicação Vigil: emparelhamento por código QR e API assinada (docs/vigil-pairing.md)
 app.include_router(privatenet.router)   # rede privada do servidor (Tailscale e outras): acesso ao painel e à Vigil
 from . import visitstats, turn  # noqa: E402

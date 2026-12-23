@@ -88,7 +88,9 @@ class ZoneIn(BaseModel):
 @router.get('/zones')
 def zones_list():
     subs = subdomains()
-    return {'zones': [{**z, 'subdomains': sum(1 for s in subs if s.get('zone') == z['name'])} for z in zones_all()],
+    names = [d['name'] for d in _features().domains_all()]
+    return {'zones': [{**z, 'subdomains': sum(1 for s in subs if s.get('zone') == z['name']),
+                       'in_use': sum(1 for n in names if n.endswith('.' + z['name']) and n != 'www.' + z['name'])} for z in zones_all()],
             'server_ips': _features().server_ips(), 'www_root': str(WWW_ROOT), 'reach': _features().reachability()}
 
 
@@ -287,10 +289,10 @@ def sub_create(name: str, data: SubIn):
     d = {'name': fqdn, 'zone': name, 'kind': 'subdomain', 'target': data.target, 'https': data.https, 'php': data.php,
          'proxied': data.proxied and z['mode'] == 'cloudflare', 'external': False, 'www': False, 'status': 'pending', 'created': time.time()}
     if data.target == 'folder':
-        from .apis import inside_roots
+        from .apis import usable_folder
         if data.path:
             try:
-                d['path'] = str(inside_roots(data.path))
+                d['path'] = str(usable_folder(data.path))
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
         else:

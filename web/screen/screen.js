@@ -199,7 +199,7 @@
   function renderBrand(brand) {
     // 0.9.1: com logótipo único (X + nome num só desenho) o ícone à parte esconde-se e fica um só logótipo
     const lockup = brand && brand.lockup;
-    const name = (brand && brand.name) || 'XDC Control', sub = brand ? (brand.subtitle || '') : '', wm = lockup || (brand && brand.wordmark);
+    const name = (brand && brand.name) || 'Keel', sub = brand ? (brand.subtitle || '') : '', wm = lockup || (brand && brand.wordmark);
     $('brand-logo').hidden = !!lockup; document.documentElement.classList.toggle('brand-lockup', !!lockup);
     document.documentElement.dataset.brand = (brand && brand.preset) || '';   // paleta da marca pronta (screen.css)
     $('brand-name').textContent = name; $('brand-sub').textContent = sub; $('brand-sub').hidden = !sub || !!wm; $('f-brand').textContent = name;

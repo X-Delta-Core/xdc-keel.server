@@ -124,17 +124,6 @@ class PolicyTests(unittest.TestCase):
         self.release('{')
         self.assertIn('try_files $uri $uri/ /index.html;', deploy.nginx_text(self.site))
 
-    def test_going_back_rewrites_nginx_only_when_the_policy_differs(self):
-        old, new, same = self.release(None, 'a'), self.release(GOOD, 'b'), self.release(GOOD, 'c')
-        self.assertTrue(webpolicy.differs(self.site, old, new))
-        self.assertFalse(webpolicy.differs(self.site, new, same))
-        calls = []
-        with patch.object(deploy, 'publish_nginx', lambda s: calls.append(s['id'])):
-            deploy.restore_policy(self.site, new, same, calls.append)
-            self.assertEqual(calls, [])
-            deploy.restore_policy(self.site, new, old, calls.append)
-        self.assertEqual(calls, ['xdc-mimo'])
-
     def test_preview_of_a_release_uses_the_policy_of_that_release(self):
         self.release(None)
         release = self.release(GOOD, 'releases/2')

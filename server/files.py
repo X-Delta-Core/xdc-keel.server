@@ -35,9 +35,9 @@ def root_for(kind, ident):
         d = json.loads(row[0]['config']) if row else None
         if not d or d.get('target') != 'folder' or not d.get('path'):
             raise HTTPException(404, 'Só os subdomínios com destino «pasta» têm gestor de ficheiros.')
-        from .apis import inside_roots
+        from .apis import usable_folder
         try:
-            return inside_roots(d['path']), d['name'], None
+            return usable_folder(d['path']), d['name'], None
         except ValueError as exc:
             raise HTTPException(400, str(exc))
     if kind == 'server':
@@ -68,6 +68,23 @@ def resolve(base: Path, relative: str, must_exist=True):
     if must_exist and not target.exists():
         raise HTTPException(404, 'Não encontrado.')
     return target
+
+
+def guard_secrets(request: Request, base: Path, target: Path, *names):
+    """O .env, as chaves e os certificados privados são só para administradores: o painel já recusa mostrar esses valores a um
+    operador, e descarregar, renomear ou substituir o ficheiro dava a volta a isso. Devolve se o caminho é um segredo."""
+    from . import accounts
+    from .apis import SENSITIVE
+    parts = set(names) | set(target.relative_to(base).parts)
+    try:
+        parts |= set(target.resolve().relative_to(base.resolve()).parts)
+    except ValueError:
+        pass
+    if not any(SENSITIVE.fullmatch(p) for p in parts):
+        return False
+    if (accounts.current_user(request).get('role') or 'admin') != 'admin':
+        raise HTTPException(403, 'Este ficheiro guarda segredos do projeto: só um administrador lhe pode mexer.')
+    return True
 
 
 SYSTEM_DIRS = {'bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'proc', 'root', 'run', 'sbin', 'sys', 'usr', 'var', 'home', 'opt', 'srv', 'mnt', 'media', 'tmp', 'snap', 'lost+found'}
@@ -124,6 +141,7 @@ async def upload(kind: str, ident: str, request: Request, path: str = '', name: 
     if declared > MAX_UPLOAD:
         raise HTTPException(413, f'O ficheiro excede o limite de {MAX_UPLOAD // 1048576} MB.')
     destination = folder / name
+    guard_secrets(request, base, folder, name)
     if destination.is_symlink() or (destination.exists() and destination.is_dir()):
         raise HTTPException(409, 'Já existe uma pasta ou ligação com esse nome.')
     temporary = folder / f'.upload-{secrets.token_hex(6)}.part'
@@ -135,7 +153,8 @@ async def upload(kind: str, ident: str, request: Request, path: str = '', name: 
                 if size > MAX_UPLOAD:
                     raise HTTPException(413, f'O ficheiro excede o limite de {MAX_UPLOAD // 1048576} MB.')
                 out.write(chunk)
-        temporary.chmod(0o644)
+            if hasattr(os, 'fchmod'):         # pelo ficheiro aberto: pelo nome seguiria uma ligação posta entretanto pelo site
+                os.fchmod(out.fileno(), 0o644)
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
@@ -171,13 +190,14 @@ class RenameIn(BaseModel):
 
 
 @router.post('/{kind}/{ident}/rename')
-def rename(kind: str, ident: str, data: RenameIn):
+def rename(kind: str, ident: str, data: RenameIn, request: Request):
     base, _, _ = root_for(kind, ident)
     if not NAME.fullmatch(data.name) or data.name in {'.', '..'}:
         raise HTTPException(400, 'Nome inválido.')
     source = resolve(base, data.path)
     if source == base:
         raise HTTPException(400, 'A raiz não pode ser renomeada.')
+    guard_secrets(request, base, source, data.name)
     _protect(kind, source)
     target = source.parent / data.name
     if target.exists():
@@ -188,11 +208,12 @@ def rename(kind: str, ident: str, data: RenameIn):
 
 
 @router.delete('/{kind}/{ident}')
-def delete(kind: str, ident: str, path: str):
+def delete(kind: str, ident: str, path: str, request: Request):
     base, _, _ = root_for(kind, ident)
     target = resolve(base, path)
     if target.resolve() == base.resolve():
         raise HTTPException(400, 'A raiz não pode ser apagada.')
+    guard_secrets(request, base, target)
     _protect(kind, target)
     if target.is_symlink() or target.is_file():
         target.unlink()
@@ -203,10 +224,13 @@ def delete(kind: str, ident: str, path: str):
 
 
 @router.get('/{kind}/{ident}/download')
-def download(kind: str, ident: str, path: str):
+def download(kind: str, ident: str, path: str, request: Request):
     from fastapi.responses import FileResponse
     base, _, _ = root_for(kind, ident)
     target = resolve(base, path)
     if not target.is_file() or target.is_symlink():
         raise HTTPException(404, 'Ficheiro não encontrado.')
+    if guard_secrets(request, base, target):
+        from . import accounts
+        store.audit('files.secret.download', f'{kind}/{ident}: {path}', actor=accounts.current_user(request)['username'])
     return FileResponse(target, filename=target.name)

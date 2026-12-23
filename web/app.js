@@ -7,7 +7,7 @@
 const NAV = [
   ['Estado', [['overview', 'Visão geral', 'grid'], ['monitoring', 'Monitorização', 'activity'], ['ready', 'Servidor pronto', 'shield-check'], ['server', 'Servidor', 'server']]],
   ['Aplicações', [['sites', 'Sites e aplicações', 'globe'], ['apis', 'APIs protegidas', 'plug'], ['databases', 'Bases de dados', 'database'], ['containers', 'Containers', 'box'], ['services', 'Serviços', 'layers']]],
-  ['Rede', [['domains', 'Domínios e SSL', 'lock'], ['network', 'Rede e firewall', 'shield'], ['ligacoes', 'Ligações e failover', 'wifi'], ['mail', 'E-mail', 'mail']]],
+  ['Rede', [['domains', 'Domínios e SSL', 'lock'], ['network', 'Rede e firewall', 'network'], ['ligacoes', 'Ligações e failover', 'wifi'], ['mail', 'E-mail', 'mail']]],
   ['Sistema', [['backups', 'Backups', 'archive'], ['console', 'Consola', 'terminal'], ['settings', 'Definições', 'settings']]],
 ];
 const NAV_FLAT = NAV.flatMap(([, items]) => items);
@@ -43,8 +43,9 @@ const App = {
     const prev = App.ctx, samePage = prev && prev.page === page && prev.id === id;
     if (prev) prev.leave();
     App.page = page;
-    $$('#main-nav a').forEach(a => { const on = a.dataset.page === page; a.classList.toggle('active', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
-    $('#breadcrumb').innerHTML = id ? `<a href="#${page}">${esc(Pages[page].title)}</a> <span class="slash">/</span> <strong>${esc(id.startsWith('linked~') ? id.slice(7) : id.length > 24 ? id.slice(0, 12) + '…' : id.replace('~', ' · '))}</strong>` : `<strong>${esc(Pages[page].title)}</strong>`;
+    const own = $(`#main-nav a[data-page="${CSS.escape(route[0])}"]`) || (id && page === 'server' && $(`#main-nav a[data-page="${CSS.escape(id)}"]`));      // «Ligações e failover» é um separador do Servidor com entrada própria no menu
+    $$('#main-nav a').forEach(a => { const on = own ? a === own : a.dataset.page === page; a.classList.toggle('active', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+    $('#breadcrumb').innerHTML = id ? `<a href="#${page}">${esc(Pages[page].title)}</a> <span class="slash">/</span> <strong>${['server', 'settings', 'monitoring', 'network', 'mail'].includes(page) ? '…' : esc(id.startsWith('linked~') ? id.slice(7) : id.length > 24 ? id.slice(0, 12) + '…' : id.replace('~', ' · '))}</strong>` : `<strong>${esc(Pages[page].title)}</strong>`;
     document.title = `${Pages[page].title} · ${Brand.data.name}`;
     App.closeSidebar();
     const ctx = App.makeContext(page, id, params, opts.forced); ctx.hash = raw + (query ? '?' + query : '');
@@ -75,7 +76,9 @@ const App = {
   /** O caminho no topo mostra o nome do separador («Interfaces»), não o identificador do URL («if»). */
   crumbFromTab(id) {
     const tab = id && $('#content .tabs a.active, #content .tabs a[aria-current], #content .tabs .active, #content .settings-nav a.active, #content .settings-nav [aria-current]');
-    const strong = $('#breadcrumb strong'); if (!tab || !strong) return;
+    const strong = $('#breadcrumb strong');
+    if (strong && !tab && strong.textContent === '…') strong.textContent = Pages[App.page].title;
+    if (!tab || !strong) return;
     const clone = tab.cloneNode(true); clone.querySelectorAll('svg, .badge, .count, .nav-count, small').forEach(n => n.remove());
     const label = clone.textContent.trim(); if (label) strong.textContent = label;
   },
@@ -253,11 +256,11 @@ const Notify = {
     Notify.banner();
   },
   banner() {
-    const host = $('#update-banner'); if (!host) return;
+    const host = $('#new-version'); if (!host) return;
     const u = Notify.panelUpdate;
     if (!u || Notify.bannerHidden === u.sha) { host.hidden = true; host.innerHTML = ''; return; }
     host.hidden = false;
-    host.innerHTML = `<div class="update-banner">${icon('download')}<div class="grow2"><strong>Nova versão do painel disponível</strong><small>${esc(u.detail)}</small></div><a class="button sm" href="#settings/atualizacoes">Ver alterações</a><button class="button sm primary" data-action="panel-update" data-sha="${esc(u.sha)}">Atualizar agora</button><button class="icon-button" data-action="banner-hide" aria-label="Esconder até à próxima sessão">${icon('close')}</button></div>`;
+    host.innerHTML = `<div class="new-version">${icon('download')}<div class="grow2"><strong>Nova versão do painel disponível</strong><small>${esc(u.detail)}</small></div><div class="row nv-actions"><a class="button sm" href="#settings/atualizacoes">Ver alterações</a><button class="button sm primary" data-action="panel-update" data-sha="${esc(u.sha)}">Atualizar agora</button></div><button class="icon-button" data-action="banner-hide" aria-label="Esconder até à próxima sessão">${icon('close')}</button></div>`;
   },
   async center(tab = 'alertas') {
     const h = UI.dialog({ drawer: true, title: 'Notificações', eyebrow: 'Centro de atividade', icon: 'bell', body: H.skeleton() });
@@ -324,7 +327,8 @@ function commandPalette() {
     ...Object.entries(GUIDES).map(([id, g]) => ({ group: 'Ajuda', name: g.title, ico: g.icon, hint: 'Guia', run: () => Guide.open(id) })),
     { group: 'Ações', name: 'Notificações', ico: 'bell', hint: 'A', run: () => Notify.center() },
     { group: 'Ações', name: 'Mudar tema', ico: 'sun', hint: 'T', run: () => App.cycleTheme() },
-    { group: 'Ações', name: 'Atualizar dados', ico: 'refresh', hint: 'R', run: () => { Net.cache.clear(); App.rerender(); } },
+    { group: 'Ações', name: sidePinned() ? 'Recolher o menu a ícones' : 'Manter o menu aberto com nomes', ico: 'sidebar', hint: 'Menu', run: () => setSidePin(!sidePinned()) },
+    { group: 'Ações', name: 'Atualizar dados',ico: 'refresh', hint: 'R', run: () => { Net.cache.clear(); App.rerender(); } },
     { group: 'Ações', name: App.paused ? 'Retomar atualizações em direto' : 'Pausar atualizações em direto', ico: App.paused ? 'play' : 'pause', hint: 'Live', run: () => togglePause() },
     { group: 'Ações', name: 'Atalhos de teclado', ico: 'keyboard', hint: '?', run: () => shortcutsHelp() },
     { group: 'Ações', name: 'Terminar sessão', ico: 'logout', hint: 'Sessão', run: () => logout() },
@@ -466,8 +470,11 @@ $('#logout').onclick = logout;
 $('#menu-toggle').onclick = () => App.openSidebar();
 /* a barra lateral vive recolhida a ícones; fixá-la mantém-na aberta e empurra o conteúdo */
 const sidePin = on => { document.documentElement.classList.toggle('side-pinned', on); $('#side-pin').setAttribute('aria-pressed', on); };
+const sidePinned = () => document.documentElement.classList.contains('side-pinned');
+const setSidePin = on => { localStorage.setItem('xdc-side', on ? 'pinned' : 'rail'); sidePin(on); };
 sidePin(localStorage.getItem('xdc-side') === 'pinned');
-$('#side-pin').onclick = () => { const on = !document.documentElement.classList.contains('side-pinned'); localStorage.setItem('xdc-side', on ? 'pinned' : 'rail'); sidePin(on); if (!on) $('#side-pin').blur(); };
+$('#side-pin').onclick = () => { const on = !sidePinned(); setSidePin(on); if (!on) $('#side-pin').blur(); };
+ACTIONS['side-menu'] = el => { setSidePin(el.dataset.menu === 'pinned'); App.rerender(); };      // Definições → Aparência → Menu lateral
 $('#scrim').onclick = () => App.closeSidebar();
 /* Abrir ao passar o rato: o espaço do conteúdo muda uma única vez e o movimento é feito com transform (fluido mesmo com muitos gráficos). */
 (() => {

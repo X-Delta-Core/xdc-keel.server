@@ -36,6 +36,8 @@ STEPS = (
     ('power', 'Arrancar sozinho depois de uma falha de energia', 'Sem esta opção, depois de um corte de luz o servidor fica desligado até alguém carregar no botão.'),
 )
 TITLES = {s[0]: s[1] for s in STEPS}
+# Sem isto o servidor não está pronto. O resto é recomendado: melhora, mas não o torna inseguro.
+REQUIRED = ('firewall', 'ssh', '2fa', 'alerts', 'backup-key', 'backups', 'updates')
 
 
 def state():
@@ -88,6 +90,8 @@ def check_ssh():
     if not data.get('privileged'):
         return _step('ssh', 'unknown', 'O painel não corre como root: não consegue ver as chaves autorizadas.', _link('#server/acessos', 'Abrir acessos SSH'))
     admins = [u for u in data['users'] if u['sudo']]
+    if any(u['keys'] is None for u in admins) and not any(u['keys'] for u in admins):
+        return _step('ssh', 'unknown', ops.CANNOT_SEE, _link('#server/acessos', 'Abrir acessos SSH'))
     with_keys = [u['name'] for u in admins if u['keys']]
     users = [u['name'] for u in data['users']]
     if not with_keys:
@@ -126,7 +130,7 @@ def check_alerts():
         return _step('alerts', 'ok', 'Alertas ligados por ' + ' e '.join({'email': 'email', 'telegram': 'Telegram', 'webhook': 'webhook'}[c] for c in channels) + ', com envio de teste confirmado.')
     if cfg['enabled'] and channels:
         return _step('alerts', 'todo', 'Canal ligado, mas ainda sem um envio de teste bem-sucedido.', _link('#settings/alertas', 'Enviar um teste'))
-    return _step('alerts', 'todo', 'Nenhum canal de alertas ligado.', _link('#settings/alertas', 'Ligar Telegram ou email'))
+    return _step('alerts', 'todo', 'Nenhum canal de alertas ligado.', _link('#settings/alertas', 'Ligar Discord, Telegram ou email'))
 
 
 def check_backup_key():
@@ -329,7 +333,7 @@ def collect(request):
     steps = []
     for sid, title, risk in STEPS:
         item = found.get(sid) or _step(sid, 'unknown', 'Sem informação.')
-        item.update(title=title, risk=risk, skipped=bool(st['skipped'].get(sid)) and item['status'] != 'ok')
+        item.update(title=title, risk=risk, required=sid in REQUIRED, skipped=bool(st['skipped'].get(sid)) and item['status'] != 'ok')
         steps.append(item)
     return steps, st
 
@@ -337,7 +341,9 @@ def collect(request):
 def score(steps):
     counted = [s for s in steps if s['status'] != 'na' and (s['status'] == 'ok' or not s['skipped'])]
     done = sum(1 for s in counted if s['status'] == 'ok')
-    return {'done': done, 'total': len(counted), 'skipped': sum(1 for s in steps if s['skipped']), 'na': sum(1 for s in steps if s['status'] == 'na')}
+    part = lambda rows: {'done': sum(1 for s in rows if s['status'] == 'ok'), 'total': len(rows)}
+    return {'done': done, 'total': len(counted), 'required': part([s for s in counted if s['id'] in REQUIRED]),
+            'recommended': part([s for s in counted if s['id'] not in REQUIRED]), 'skipped': sum(1 for s in steps if s['skipped']), 'na': sum(1 for s in steps if s['status'] == 'na')}
 
 
 def first_open(steps, current=None):
@@ -358,7 +364,8 @@ def ready_get(request: Request):
 
 def _summary_from(full):
     from . import heartbeat, restoretest
-    pending = [{'id': s['id'], 'title': s['title']} for s in full['steps'] if s['status'] not in ('ok', 'na') and not s['skipped']]
+    pending = [{'id': s['id'], 'title': s['title'], 'required': s['id'] in REQUIRED} for s in full['steps'] if s['status'] not in ('ok', 'na') and not s['skipped']]
+    pending.sort(key=lambda p: not p['required'])        # o obrigatório primeiro
     try:
         hb = heartbeat.public()
         hb = {'mode': hb['mode'], 'level': hb['level'], 'last_ok': hb['runtime'].get('last_ok')}

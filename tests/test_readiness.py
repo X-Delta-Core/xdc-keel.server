@@ -425,12 +425,13 @@ class ReadinessTests(unittest.TestCase):
     tearDown = setUp
 
     def test_score_counts_only_what_applies(self):
-        steps = [{'id': 'a', 'status': 'ok', 'skipped': False}, {'id': 'b', 'status': 'todo', 'skipped': False},
+        steps = [{'id': 'firewall', 'status': 'ok', 'skipped': False}, {'id': 'b', 'status': 'todo', 'skipped': False},
                  {'id': 'c', 'status': 'todo', 'skipped': True}, {'id': 'd', 'status': 'na', 'skipped': False}, {'id': 'e', 'status': 'manual', 'skipped': False}]
-        self.assertEqual(readiness.score(steps), {'done': 1, 'total': 3, 'skipped': 1, 'na': 1})
+        self.assertEqual(readiness.score(steps), {'done': 1, 'total': 3, 'skipped': 1, 'na': 1,
+                                                  'required': {'done': 1, 'total': 1}, 'recommended': {'done': 0, 'total': 2}})   # o que é mesmo preciso conta à parte
         self.assertEqual(readiness.first_open(steps), 'b')
         self.assertEqual(readiness.first_open(steps, 'e'), 'e')                # retoma onde ficaste
-        self.assertEqual(readiness.first_open(steps, 'a'), 'b')                # um passo feito não prende
+        self.assertEqual(readiness.first_open(steps, 'firewall'), 'b')                # um passo feito não prende
 
     def test_wizard_lists_every_step_and_survives_failing_checks(self):
         c, _ = client()

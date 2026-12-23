@@ -421,11 +421,12 @@ def run(log=print, task_id=None):
 
 def _warn(report):
     try:
-        from . import alerts
+        from . import alerts, notify
         cfg = alerts.config()
         if cfg.get('enabled'):
             lines = [f"{r['task']}: {'; '.join(r['problems'][:3])}" for r in report['tasks'] if r.get('problems')]
-            alerts.dispatch('O restauro de teste das cópias falhou', '\n'.join(lines) or report.get('error') or 'Consulta Definições → Backups.', cfg)
+            subject, why = 'O restauro de teste das cópias falhou', '\n'.join(lines) or report.get('error') or ''
+            alerts.dispatch(subject, why or 'Consulta Definições → Backups.', cfg, 'danger', event=notify.event('backup', subject, 'Uma cópia que não se restaura não protege nada.', 'danger', error=why))
     except Exception:
         pass
 

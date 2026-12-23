@@ -92,7 +92,7 @@ def write(path: Path, values, keep=None):
         with os.fdopen(fd, 'w', encoding='utf-8') as file:
             file.write(''.join(line(name, re.sub(r'[\r\n\x00]', ' ', value)) + '\n' for name, value in keep.items()))
             file.write(''.join(line(name, value) + '\n' for name, value in values.items()))
-        Path(temporary).chmod(0o600)
+        # o mkstemp já o cria só para o dono (0600); acertar de novo pelo nome seguiria uma ligação posta entretanto pelo site
         Path(temporary).replace(path)
     finally:
         Path(temporary).unlink(missing_ok=True)

@@ -12,7 +12,7 @@
 
 </div>
 
-> **Estado: versão 0.9.1 (fase 0.x).** Já funciona e é usado, mas ainda evolui depressa e pode mudar entre versões. A 1.0 chega quando o instalador e as atualizações estiverem validados em várias distribuições. O que mudou em cada versão está no [CHANGELOG](CHANGELOG.md).
+> **Estado: versão 0.9.4 (fase 0.x).** Já funciona e é usado, mas ainda evolui depressa e pode mudar entre versões. A 1.0 chega quando o instalador e as atualizações estiverem validados em várias distribuições. O que mudou em cada versão está no [CHANGELOG](CHANGELOG.md).
 >
 > **Nome novo.** XDC Keel é o novo nome do XDC Control, e o repositório chama-se agora [`X-Delta-Core/xdc-keel.server`](https://github.com/X-Delta-Core/xdc-keel.server); o endereço antigo `xdc-dash.server` reencaminha para aqui. O serviço (`xdc-panel`), as pastas (`/opt/xdc-panel`, `/var/lib/xdc-panel`, `/etc/xdc-panel`) e todos os comandos abaixo mantêm os nomes. As instalações existentes não precisam de nada: passam sozinhas para o endereço novo na próxima atualização.
 

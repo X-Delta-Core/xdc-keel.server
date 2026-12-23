@@ -80,7 +80,16 @@ def updates_card():
         return _card('updates', 'Atualizações', 'warn', 'Reinício pendente', 'Há atualizações do sistema que só entram depois de reiniciar o servidor.', '#server/sistema')
     if panel_new:
         return _card('updates', 'Atualizações', 'warn', 'Painel novo', 'Há uma versão nova do painel para instalar.', '#settings/atualizacoes')
-    return _card('updates', 'Atualizações', 'ok', 'Em dia', 'Painel na última versão e sem reinício pendente.', '#settings/atualizacoes')
+    # «Em dia» só quando o painel e o sistema operativo o estão
+    from . import features
+    pending = features.updates()['updates'] if system.LINUX else None
+    if pending:
+        security = sum(1 for u in pending if u.get('security'))
+        text = f"{len(pending)} {'pacote' if len(pending) == 1 else 'pacotes'} do sistema por atualizar" + (f', {security} de segurança.' if security else '.')
+        return _card('updates', 'Atualizações', 'warn' if security else 'mute',f"{len(pending)} {'disponível' if len(pending) == 1 else 'disponíveis'}", text, '#services')
+    if pending is None:
+        return _card('updates', 'Atualizações', 'mute', 'Painel em dia', 'O painel está na última versão. Não consigo ver as atualizações do sistema.', '#settings/atualizacoes')
+    return _card('updates', 'Atualizações', 'ok', 'Em dia', 'Painel e sistema operativo atualizados, sem reinício pendente.', '#settings/atualizacoes')
 
 
 def security_card():
@@ -102,6 +111,8 @@ def alerts_card():
     if m:
         until = time.strftime('%H:%M', time.localtime(m['until']))
         return _card('alerts', 'Alertas', 'warn', 'Em manutenção', f"Alertas em silêncio até às {until}" + (f" · {m['reason']}" if m.get('reason') else '') + '.', '#monitoring/alertas')
+    if alerts.idle(cfg):
+        return _card('alerts', 'Alertas', 'warn', 'Desligados', 'O canal está configurado, mas os alertas estão desligados: ninguém é avisado.', '#monitoring/alertas')
     if not cfg.get('enabled') or not channels:
         return _card('alerts', 'Alertas', 'warn', 'Sem canal', 'Se algo falhar, ninguém é avisado. Liga email, Telegram, Discord, Slack ou ntfy.', '#monitoring/alertas')
     names = {'email': 'email', 'telegram': 'Telegram', 'webhook': 'webhook'}

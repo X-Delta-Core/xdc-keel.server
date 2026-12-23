@@ -76,7 +76,7 @@ Pages.sites = {
       const when = s.deployed_at ? `Publicado ${fmt.ago(s.deployed_at)}` : `Criado em ${s.created_at ? new Date(s.created_at * 1000).toLocaleDateString(LOCALE) : '—'}`;
       return `<article class="panel site-card" data-site-card="${id}"><a class="site-thumb" href="#sites/${id}" aria-label="Gerir ${esc(s.name)}" data-preview="${id}">${Previews.placeholder(s)}<span class="status-pill ${tone}"><i></i>${label}</span></a>`
         + `<div class="site-meta"><div class="site-title"><a class="site-name" href="#sites/${id}" translate="no">${esc(s.access === 'internal' ? s.name : siteHost(s) || s.name)}</a><small>${type} · ${when}${s.access !== 'internal' && siteHost(s) !== s.name ? ` · <span translate="no">${esc(s.name)}</span>` : ''}</small></div>`
-        + `<div class="site-tools">${s.deployed_at && s.access !== 'internal' ? `<a class="icon-button" href="${esc(siteUrl(s))}" target="_blank" rel="noopener" title="Abrir" aria-label="Abrir ${esc(siteHost(s))}">${icon('external')}</a>` : ''}${iconButton('deploy', 'rocket', s.git?.behind ? 'Atualizar ' + s.name + ' para a versão nova' : 'Publicar ' + s.name, `data-id="${id}"`, s.git?.behind ? 'primary' : '')}${iconButton('site-preview', 'image', 'Atualizar a pré-visualização', `data-id="${id}"`)}${iconButton('site-delete', 'trash', 'Eliminar ' + s.name, `data-id="${id}"`, 'danger')}</div></div>`
+        + `<div class="site-tools"><button type="button" class="button sm ${s.git?.behind ? 'primary' : ''}" data-action="deploy" data-id="${id}" aria-label="${s.git?.behind ? 'Atualizar' : 'Publicar'} ${esc(s.name)}">${icon('rocket')}${s.git?.behind ? 'Atualizar' : 'Publicar'}</button><span class="spacer"></span>${s.deployed_at && s.access !== 'internal' ? `<a class="icon-button" href="${esc(siteUrl(s))}" target="_blank" rel="noopener" title="Abrir" aria-label="Abrir ${esc(siteHost(s))}">${icon('external')}</a>` : ''}${iconButton('site-preview', 'image', 'Atualizar a pré-visualização', `data-id="${id}"`)}${iconButton('site-delete', 'trash', 'Eliminar ' + s.name, `data-id="${id}"`, 'danger')}</div></div>`
         + (s.git?.behind ? `<a class="app-alert" href="#sites/${id}?tab=git">${icon('download')}<span>Há uma versão nova no GitHub</span>${icon('chevron')}</a>` : '')
         + '</article>';
     };
@@ -611,10 +611,35 @@ document.addEventListener('click', e => {
   $$('[data-traffic-pane]', box).forEach(p => { p.hidden = p.dataset.trafficPane !== b.dataset.trafficTab; });
 });
 
+/* Limites de memória e CPU de cada projeto: um site descontrolado abranda ou reinicia, sem parar o servidor nem os outros. */
+const SiteLimits = {
+  cores: cpu => cpu % 100 ? `${fmt.num(cpu / 100, 2)} núcleos` : `${cpu / 100} ${cpu === 100 ? 'núcleo' : 'núcleos'}`,
+  async open(id) {
+    const enc = encodeURIComponent(id), d = await api(`/sites/${enc}/limits`, { force: true }), max = d.machine.memory_mb;
+    const memory = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768].filter(v => v <= max), cpu = [50, 100, 200, 300, 400, 600, 800, 1200, 1600].filter(v => v <= d.machine.cores * 100);
+    const add = (list, v) => v && !list.includes(v) ? [...list, v].sort((x, y) => x - y) : list;
+    UI.form({
+      title: 'Limites do projeto', eyebrow: id, icon: 'gauge', submitLabel: 'Guardar limites',
+      intro: '<p class="muted mb">Acima da memória, o projeto é terminado e volta a arrancar. Acima do processador, só fica mais lento. Os outros sites não são afetados. Ao guardar, o projeto reinicia; se não arrancar com o limite novo, volta o anterior.</p>',
+      values: { memory: String(d.chosen.memory_mb || ''), cpu: String(d.chosen.cpu || '') },
+      fields: [
+        { name: 'memory', label: 'Memória máxima', type: 'select', wide: true, options: [{ value: '', label: `Automático (${fmt.bytes(d.default.memory_mb * 1048576)})` }, ...add(memory, d.chosen.memory_mb).map(v => ({ value: String(v), label: fmt.bytes(v * 1048576) }))] },
+        { name: 'cpu', label: 'Processador máximo', type: 'select', wide: true, options: [{ value: '', label: `Automático (${SiteLimits.cores(d.default.cpu)})` }, ...add(cpu, d.chosen.cpu).map(v => ({ value: String(v), label: SiteLimits.cores(v) }))], help: `Este servidor tem ${d.machine.cores} núcleos.` },
+      ],
+      async onSubmit(v) {
+        const r = await post(`/sites/${enc}/limits`, { memory_mb: Number(v.memory) || null, cpu: Number(v.cpu) || null });
+        UI.toast(r.job ? 'Limites guardados. O projeto está a reiniciar.' : 'Limites guardados: entram na próxima publicação.', { type: 'success', actions: r.job ? [{ label: 'Ver log', onClick: () => Jobs.open(r.job.job_id) }] : [] });
+        App.rerender();
+      },
+    });
+  },
+};
+ACTIONS['site-limits'] = el => SiteLimits.open(el.dataset.id);
+
 const SiteTabs = {
   async resumo(s, data) {
     const m = data.metrics, req = REQUIREMENTS[s.runtime] || REQUIREMENTS.static;
-    const a = await api(`/sites/${s.id}/analytics?hours=24`).catch(() => null);
+    const [a, lim] = await Promise.all([api(`/sites/${s.id}/analytics?hours=24`).catch(() => null), api(`/sites/${s.id}/limits`).catch(() => null)]);
     const memPct = m.memory != null ? m.memory / req.ram * 100 : null;
     const check = (ok, label, detail) => `<div class="plan-step ${ok === true ? 'done' : ok === false ? 'err' : ''}"><b>${ok === true ? '✓' : ok === false ? '!' : '·'}</b><div><strong>${label}</strong><small>${detail}</small></div></div>`;
     const views = a?.available ? a.series.map(x => x.views) : [];
@@ -632,6 +657,7 @@ const SiteTabs = {
       + `</div><div class="stack">`
       + (s.access === 'internal' ? '' : `<section class="panel site-preview-panel"><div class="panel-head"><div><h2>Pré-visualização</h2><p>Captura real da página inicial</p></div>${s.deployed_at ? iconButton('site-preview', 'refresh', 'Tirar uma captura nova', id) : ''}</div><div class="panel-body"><a class="site-thumb" data-preview="${esc(s.id)}" ${s.deployed_at ? `href="${esc(siteUrl(s))}" target="_blank" rel="noopener"` : ''} aria-label="Abrir ${esc(siteHost(s))}">${Previews.placeholder(s)}</a></div></section>`)
       + `<section class="panel"><div class="panel-head"><div><h2>Atalhos</h2></div></div><div class="panel-body shortcuts">${AppUI.shortcut('folder', 'Ficheiros', 'pasta partilhada', `data-action="browse-files" ${id}`)}${AppUI.shortcut('key', 'Variáveis de ambiente', 'chaves, segredos e .env', tab('ambiente'), 'a')}${AppUI.shortcut('globe', 'Domínios', 'endereços do projeto', tab('dominios'), 'a')}${AppUI.shortcut('terminal', 'Registos', 'acessos e erros', tab('logs'), 'a')}${AppUI.shortcut('lock', 'Ativar HTTPS', s.deployed_at && s.access !== 'ip' ? 'certificado Let’s Encrypt' : 'precisa de um domínio publicado', `data-action="tls" ${id} data-domain="${esc(siteHost(s))}" ${s.deployed_at && s.access !== 'ip' ? '' : 'disabled'}`)}${AppUI.shortcut('edit', 'Editar', 'nome, branch e build', `data-action="edit-site" ${id}`)}</div></section>`
+      + (lim?.applies ? `<section class="panel"><div class="panel-head"><div><h2>Limites</h2><p>O máximo que este projeto pode usar do servidor</p></div>${H.btn('Alterar', 'site-limits', 'edit', 'sm', id)}</div><div class="panel-body"><div class="kv-list"><div><span>Memória</span><strong>${fmt.bytes(lim.limits.memory_mb * 1048576)}${lim.chosen.memory_mb ? '' : ' <small class="muted">automático</small>'}</strong></div><div><span>Processador</span><strong>${SiteLimits.cores(lim.limits.cpu)}${lim.chosen.cpu ? '' : ' <small class="muted">automático</small>'}</strong></div></div></div></section>` : '')
       + `<section class="panel"><div class="panel-head"><div><h2>Requisitos de desempenho</h2><p>${esc(req.note)}</p></div></div><div class="panel-body stack">${[['Memória recomendada', fmt.bytes(req.ram), memPct], ['CPU recomendada', `${req.cpu} vCPU`, null], ['Disco por release', fmt.bytes(req.disk), null]].map(([k, v, p]) => `<div><div class="resource-top"><strong>${k}</strong><span>${v}</span></div>${p != null ? H.bar(p, 'teal') + `<div class="resource-foot">${fmt.pct(p, 0)} do recomendado em uso</div>` : ''}</div>`).join('')}</div></section>`
       + `</div></div>`;
   },

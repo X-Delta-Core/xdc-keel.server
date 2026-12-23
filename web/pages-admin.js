@@ -40,50 +40,114 @@ Object.assign(SettingsTabs, {
     const maint = `<section class="panel pad stack maint-card ${m ? 'is-on' : ''}"><div class="row wrap"><div class="grow2"><h2>Janela de manutenção ${m ? badge('warn', 'Ativa') : ''}</h2><p class="muted">${m ? `Nenhum alerta é enviado até <strong>${esc(until)}</strong>${m.reason ? ` · ${esc(m.reason)}` : ''} (pedida por ${esc(m.by || 'admin')}). O que continuar por resolver é enviado quando a janela acabar.` : 'Vais atualizar o sistema, reiniciar ou migrar dados? Põe os alertas em silêncio durante esse tempo para não receberes avisos falsos. A janela acaba sozinha.'}</p></div>`
       + (m ? H.btn('Terminar agora', 'maint-end', 'check', 'sm') : `<div class="button-group" role="group" aria-label="Duração">${[[30, '30 min'], [60, '1 hora'], [120, '2 horas'], [240, '4 horas'], [720, '12 horas']].map(([n, l]) => `<button type="button" class="button sm" data-action="maint-start" data-min="${n}">${l}</button>`).join('')}</div>`)
       + '</div></section>';
-    return maint + `<section class="panel pad stack"><div class="row"><div class="grow2"><h2>Alertas do servidor</h2><p class="muted">Recebe aviso quando algo precisa de atenção: CPU e memória altas, disco a encher, certificados a expirar, serviços falhados ou operações com erro. Cada alerta repete-se no máximo uma vez por intervalo.</p></div>${switchBtn(a.enabled, 'alerts-master', 'aria-label="Alertas ativos"')}</div>`
-      + `<form class="form-grid" id="alerts-form"><div class="wide"><span class="field-label"><span>Enviar alertas de nível</span></span><div class="row wrap">${level('warning', 'Aviso')}${level('danger', 'Crítico')}${level('update', 'Atualizações')}${level('info', 'Informação')}</div></div>${field('Repetir o mesmo alerta, no máximo, a cada (horas)', `<input name="cooldown" type="number" min="1" max="168" value="${a.cooldown_hours}">`)}</form></section>`
+    const NAMES = { email: 'o email', telegram: 'o Telegram', webhook: WEBHOOK_KINDS[a.webhook?.kind] && a.webhook.kind !== 'generic' ? `o ${WEBHOOK_KINDS[a.webhook.kind].name}` : 'o webhook' };
+    const idle = a.idle?.length ? `<div class="notice warning alerts-idle">${icon('warning')}<div class="grow2"><strong>Os alertas estão desligados.</strong> Já tens ${a.idle.map(c => esc(NAMES[c])).join(' e ')} configurado, mas neste momento ninguém é avisado se algo falhar.</div>${H.btn('Ligar alertas', 'alerts-enable', 'bell', 'primary sm')}</div>` : '';
+    return (idle || `<section class="panel pad"><div class="row"><div class="grow2"><h2>Envio de avisos ${a.enabled ? badge('ok', 'Ligados') : badge('mute', 'Desligados')}</h2><p class="muted">Este interruptor vale para todos os canais: webhooks, email e Telegram.</p></div>${switchBtn(a.enabled, 'alerts-master', 'aria-label="Avisos ligados"')}</div></section>`)
+      + Alerts.hooks(a) + maint
+      + `<section class="panel pad stack"><div><h2>Email e Telegram: o que enviar</h2><p class="muted">Estes dois canais recebem os problemas do servidor: processador e memória altos, disco a encher, certificados a expirar, serviços parados, sites em baixo e operações com erro. As publicações só vão para os webhooks.</p></div>`
+      + `<form class="form-grid" id="alerts-form"><div class="wide"><span class="field-label"><span>Enviar alertas de nível</span></span><div class="row wrap">${level('warning', 'Aviso')}${level('danger', 'Crítico')}${level('update', 'Atualizações')}${level('info', 'Informação')}</div></div>${field('Repetir o mesmo alerta, no máximo, a cada (horas)', `<input name="cooldown" type="number" min="1" max="168" value="${a.cooldown_hours}">`, 'Vale também para os webhooks.')}</form></section>`
       + `<section class="panel pad stack"><div class="row"><div class="grow2"><h2>Email (SMTP)</h2><p class="muted">Usa o servidor de email do teu fornecedor. A palavra-passe fica cifrada no servidor e nunca volta ao navegador.</p></div>${Guide.button('smtp')}${switchBtn(e.enabled, 'alerts-email-toggle', 'aria-label="Email ativo"')}</div>`
       + `<form class="form-grid" id="alerts-email">${field('Servidor SMTP', `<input name="host" value="${esc(e.host)}" placeholder="smtp.exemplo.pt" class="mono">`)}${field('Porta', `<input name="port" type="number" min="1" max="65535" value="${e.port}">`)}${field('Segurança', `<select name="security">${[['starttls', 'STARTTLS (587)'], ['ssl', 'SSL/TLS (465)'], ['none', 'Nenhuma (só rede local)']].map(([v, l]) => `<option value="${v}" ${e.security === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}${field('Utilizador', `<input name="username" value="${esc(e.username)}" autocomplete="off">`)}${field('Palavra-passe', `<input name="password" type="password" autocomplete="new-password" placeholder="${a.smtp_password_set ? '•••••••• (guardada; escreve para substituir)' : ''}">`)}${field('Remetente', `<input name="sender" type="email" value="${esc(e.sender)}" placeholder="alertas@exemplo.pt">`)}${field('Destinatários', `<input name="to" value="${esc(e.to)}" placeholder="eu@exemplo.pt, equipa@exemplo.pt">`, 'Separados por vírgula.', 'wide')}<div class="wide row end">${H.btn('Enviar teste', 'alerts-test', 'send', '', 'data-channel="email"')}</div></form></section>`
       + `<section class="panel pad stack"><div class="row"><div class="grow2"><h2>Telegram</h2><p class="muted">Cria um bot com o @BotFather, copia o token, envia uma mensagem ao bot e indica o ID do chat. O token fica cifrado no servidor.</p></div>${Guide.button('telegram')}${switchBtn(t.enabled, 'alerts-telegram-toggle', 'aria-label="Telegram ativo"')}</div>`
       + `<form class="form-grid" id="alerts-telegram">${field('Token do bot', `<input name="token" type="password" autocomplete="off" class="mono" placeholder="${a.telegram_token_set ? '•••••••• (guardado; escreve para substituir)' : '123456:ABC…'}">`)}${field('ID do chat', `<input name="chat_id" value="${esc(t.chat_id)}" placeholder="123456789 ou -100…" class="mono">`)}<div class="wide row end">${H.btn('Enviar teste', 'alerts-test', 'send', '', 'data-channel="telegram"')}</div></form></section>`
-      + Alerts.webhook(a, field)
-      + `<div class="row end">${H.btn('Guardar alertas', 'alerts-save', 'check', 'primary')}</div>`
-      + `<section class="panel"><div class="panel-head"><div><h2>Últimos envios</h2></div></div>${a.history.length ? UI.table({ id: 'alert-history', rows: a.history, search: false, footer: false, columns: [{ key: 'time', label: 'Quando', render: h => fmt.ago(h.time) }, { key: 'count', label: 'Alertas', render: h => `${h.count}<small>${esc((h.titles || []).join(' · '))}</small>` }, { key: 'results', label: 'Resultado', render: h => Object.entries(h.results || {}).map(([k, v]) => badge(v ? 'bad' : 'ok', `${k}${v ? ': falhou' : ''}`)).join(' ') || '—' }] }) : `<div class="panel-body">${H.empty('Ainda sem envios', 'Quando um alerta for enviado aparece aqui.', 'bell')}</div>`}</section>`;
+      + `<div class="row end">${H.btn('Guardar email e Telegram', 'alerts-save', 'check', 'primary')}</div>`
+      + `<section class="panel"><div class="panel-head"><div><h2>Últimos envios</h2></div></div>${a.deliveries.length ? UI.table({ id: 'alert-deliveries', rows: a.deliveries, search: false, pageSize: 10, columns: [
+        { key: 'created', label: 'Quando', render: d => `<span title="${esc(fmt.date(d.created))}">${fmt.ago(d.created)}</span>` },
+        { key: 'title', label: 'Aviso', render: d => `<strong>${esc(d.title)}</strong>${d.error ? `<small class="wrap">${esc(d.error)}</small>` : ''}` },
+        { key: 'label', label: 'Destino', render: d => esc(d.label) },
+        { key: 'status', label: 'Resultado', render: d => d.status === 'sent' ? badge('ok', 'Entregue') : d.status === 'failed' ? badge('bad', 'Falhou') : badge('warn', d.attempts ? 'Vai repetir' : 'A enviar') }] })
+        : `<div class="panel-body">${H.empty('Ainda sem envios', 'Cada aviso enviado aparece aqui, com o resultado.', 'bell')}</div>`}</section>`;
   },
 });
 
-/* ---------------- alertas por webhook: genérico (assinado), Discord, Slack, Teams, ntfy, Gotify ---------------- */
+/* ---------------- webhooks: Discord, Slack, Teams, ntfy, Gotify e genérico (assinado) ----------------
+   Vários destinos, cada um com os acontecimentos que quer receber (servidor: `notify.py`). */
 const WEBHOOK_KINDS = {
-  discord: ['Discord', 'Definições do canal → Integrações → Webhooks → Novo webhook → Copiar URL.', 'https://discord.com/api/webhooks/…'],
-  slack: ['Slack', 'Cria uma app com «Incoming Webhooks» e copia o URL do canal.', 'https://hooks.slack.com/services/…'],
-  teams: ['Microsoft Teams', 'No canal: Fluxos de trabalho → «Publicar num canal quando é recebido um pedido webhook».', 'https://…'],
-  ntfy: ['ntfy', 'O endereço do tópico (ntfy.sh ou o teu servidor). Token opcional, para tópicos protegidos.', 'https://ntfy.sh/o-meu-servidor-a8f3'],
-  gotify: ['Gotify', 'O endereço do teu servidor Gotify e o token de uma aplicação.', 'https://gotify.exemplo.pt'],
-  generic: ['Webhook genérico (JSON)', 'Recebe {event, subject, body, level, time}. Com um segredo, o pedido leva X-XDC-Signature: sha256=HMAC do corpo.', 'https://exemplo.pt/hooks/alertas'],
+  discord: { name: 'Discord', help: 'No Discord: Definições do canal → Integrações → Webhooks → Novo webhook → Copiar URL. Não precisas de criar uma aplicação.', example: 'https://discord.com/api/webhooks/…' },
+  slack: { name: 'Slack', help: 'Cria uma app com «Incoming Webhooks» e copia o URL do canal.', example: 'https://hooks.slack.com/services/…' },
+  teams: { name: 'Microsoft Teams', help: 'No canal: Fluxos de trabalho → «Publicar num canal quando é recebido um pedido webhook».', example: 'https://…' },
+  ntfy: { name: 'ntfy', help: 'O endereço do tópico (ntfy.sh ou o teu servidor).', example: 'https://ntfy.sh/o-meu-servidor-a8f3', secret: 'Token de acesso (só para tópicos protegidos)' },
+  gotify: { name: 'Gotify', help: 'O endereço do teu servidor Gotify.', example: 'https://gotify.exemplo.pt', secret: 'Token da aplicação' },
+  generic: { name: 'Outro serviço (JSON)', help: 'Recebe um pedido POST com event, title, level, fields e links em JSON.', example: 'https://exemplo.pt/hooks/avisos', secret: 'Segredo para assinar (opcional)', secretHelp: 'Com um segredo, cada pedido leva X-XDC-Signature: sha256=HMAC do corpo.' },
 };
-// trocar de serviço: o texto de ajuda, o exemplo de endereço e o campo do token seguem a escolha (sem perder o resto da página)
-document.addEventListener('change', e => {
-  const s = e.target.closest?.('#alerts-webhook select[name=kind]'); if (!s) return;
-  const form = s.form, k = s.value, [, help, example] = WEBHOOK_KINDS[k];
-  const h = s.closest('.field')?.querySelector('.help'); if (h) h.textContent = help;
-  if (!form.url.placeholder.startsWith('•')) form.url.placeholder = example;
-  const secret = form.secret, label = k === 'gotify' ? 'Token da aplicação' : k === 'ntfy' ? 'Token de acesso (opcional)' : k === 'generic' ? 'Segredo para assinar (opcional)' : '';
-  const box = secret.closest('.field');
-  if (box) { box.classList.toggle('is-hidden', !label); if (label) box.firstChild.textContent = label; }
-});
+const HOOK_SAMPLES = [['deploy.success', 'Publicação concluída'], ['deploy.failed', 'Publicação falhada'], ['uptime.down', 'Site em baixo'], ['update.available', 'Atualização disponível'], ['server', 'Saúde do servidor']];
 const Alerts = {
-  webhook(a, field) {
-    const w = a.webhook || { enabled: false, kind: 'generic' }, k = WEBHOOK_KINDS[w.kind] ? w.kind : 'generic';
-    const secretLabel = k === 'gotify' ? 'Token da aplicação' : k === 'ntfy' ? 'Token de acesso (opcional)' : k === 'generic' ? 'Segredo para assinar (opcional)' : '';
-    return `<section class="panel pad stack"><div class="row"><div class="grow2"><h2>Webhook · Discord, Slack, Teams, ntfy</h2><p class="muted">Envia os alertas para a ferramenta que já usas. O endereço (que no Discord e no Slack inclui a chave) e o token ficam cifrados no servidor e nunca voltam ao navegador.</p></div>${switchBtn(w.enabled, 'alerts-webhook-toggle', 'aria-label="Webhook ativo"')}</div>`
-      + `<form class="form-grid" id="alerts-webhook">${field('Serviço', `<select name="kind">${Object.entries(WEBHOOK_KINDS).map(([v, [l]]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`, esc(WEBHOOK_KINDS[k][1]))}`
-      + `${field('Endereço', `<input name="url" type="url" autocomplete="off" class="mono" placeholder="${a.webhook_url_set ? `•••••••• (${esc(w.host || 'guardado')}; escreve para substituir)` : esc(WEBHOOK_KINDS[k][2])}">`)}`
-      + field(secretLabel || 'Token', `<input name="secret" type="password" autocomplete="off" class="mono" placeholder="${a.webhook_secret_set ? '•••••••• (guardado; escreve para substituir)' : ''}">`, '', secretLabel ? '' : 'is-hidden')
-      + `<div class="wide row end">${H.btn('Enviar teste', 'alerts-test', 'send', '', 'data-channel="webhook"')}</div></form></section>`;
+  data: null,
+  hooks(a) {
+    Alerts.data = a;
+    const row = h => {
+      const k = WEBHOOK_KINDS[h.kind] || WEBHOOK_KINDS.generic, id = `data-id="${esc(h.id)}"`;
+      const state = !h.enabled ? badge('mute', 'Desligado') : h.last && !h.last.ok ? badge('bad', 'Último envio falhou') : !a.enabled ? badge('warn', 'Avisos desligados') : h.last ? badge('ok', 'A funcionar') : badge('warn', 'Por testar');
+      const count = h.events.length === a.events.length ? 'Todos os avisos' : `${h.events.length} de ${a.events.length} avisos`;
+      return `<div class="set-row hook-row"><div class="set-label"><strong>${esc(h.name)}</strong><small>${esc(k.name)} · ${count}${h.last ? ` · último envio ${fmt.ago(h.last.time)}` : ''}</small><span class="hook-state">${state}</span>${h.enabled && h.last && !h.last.ok ? `<small class="bad">${esc(h.last.error)}</small>` : ''}</div>`
+        + `<div class="set-control">${H.btn('Testar', 'hook-test', 'bell', 'sm', id)}${H.btn('Editar', 'hook-edit', '', 'sm', id)}<button type="button" class="icon-button" data-action="hook-delete" ${id} aria-label="Apagar ${esc(h.name)}">${icon('trash')}</button>${switchBtn(h.enabled, 'hook-toggle', `${id} aria-label="Webhook ${esc(h.name)} ligado"`)}</div></div>`;
+    };
+    return `<section class="panel"><div class="panel-head"><div><h2>Webhooks</h2><p class="muted">Publicações, sites em baixo, atualizações e erros no Discord, Slack, Teams, ntfy, Gotify ou noutro serviço.</p></div>${a.hooks.length ? H.btn('Juntar webhook', 'hook-new', 'plus', 'primary sm') : ''}</div>`
+      + (a.hooks.length ? `<div class="set-card">${a.hooks.map(row).join('')}</div>` : `<div class="panel-body">${H.empty('Ainda sem webhooks', 'Cola o endereço de um webhook do Discord e escolhe o que queres receber.', 'bell', H.btn('Juntar webhook', 'hook-new', 'plus', 'primary'))}</div>`) + '</section>';
   },
+  form(h) {
+    const a = Alerts.data, groups = [...new Set(a.events.map(e => e.group))];
+    const is = k => d => d.kind === k;
+    UI.form({
+      title: h ? 'Editar ' + h.name : 'Juntar webhook', icon: 'bell', size: 'lg', submitLabel: h ? 'Guardar' : 'Guardar e enviar teste',
+      values: h ? { kind: h.kind, name: h.name, sender: h.sender, ...Object.fromEntries(a.events.map(e => ['ev:' + e.id, h.events.includes(e.id)])) } : { kind: 'discord', ...Object.fromEntries(a.events.map(e => ['ev:' + e.id, true])) },
+      steps: [{ title: 'Ligação', fields: [
+        { name: 'kind', label: 'Serviço', type: 'select', wide: true, options: Object.entries(WEBHOOK_KINDS).map(([value, k]) => ({ value, label: k.name })) },
+        ...Object.entries(WEBHOOK_KINDS).map(([k, v]) => ({ name: 'url:' + k, label: 'Endereço do webhook', type: 'url', wide: true, mono: true, required: !(h && h.kind === k), showIf: is(k), help: v.help, placeholder: h?.kind === k ? `•••••••• (${h.host}; cola aqui para substituir)` : v.example, maxlength: 1000 })),
+        ...Object.entries(WEBHOOK_KINDS).filter(([, v]) => v.secret).map(([k, v]) => ({ name: 'secret:' + k, label: v.secret, type: 'password', wide: true, required: k === 'gotify' && !(h?.kind === k && h.secret_set), showIf: is(k), help: v.secretHelp, placeholder: h?.kind === k && h.secret_set ? '•••••••• (guardado; escreve para substituir)' : '', maxlength: 300, autocomplete: 'new-password' })),
+        { name: 'name', label: 'Nome no painel (opcional)', maxlength: 60, placeholder: 'Equipa · avisos' },
+        { name: 'sender', label: 'Quem assina a mensagem (opcional)', maxlength: 60, placeholder: 'O nome do painel', showIf: is('discord') },
+      ] }, { title: 'O que avisar', fields: groups.flatMap(g => [{ type: 'section', label: g }, ...a.events.filter(e => e.group === g).map(e => ({ name: 'ev:' + e.id, type: 'checkbox', wide: false, label: `${esc(e.label)}<span class="help">${esc(e.help)}</span>` }))]) }],
+      async onSubmit(v) {
+        const events = a.events.map(e => e.id).filter(id => v['ev:' + id]);
+        if (!events.length) throw new Error('Escolhe pelo menos um aviso.');
+        const body = { kind: v.kind, url: v['url:' + v.kind] || null, secret: v['secret:' + v.kind] || null, name: v.name || '', sender: v.sender || '', events, enabled: h ? h.enabled : true };
+        const r = h ? await patch('/alerts/hooks/' + h.id, body) : await post('/alerts/hooks', body);
+        if (h) UI.toast('Webhook guardado.', { type: 'success' });
+        else {
+          try { await post(`/alerts/hooks/${r.id}/test`, {}); UI.toast(r.switched_on ? 'Teste enviado. Os avisos estavam desligados e ficaram ligados.' : 'Teste enviado. Confirma no canal.', { type: 'success', title: 'Webhook ligado' }); }
+          catch (e) { UI.toast(e.message, { type: 'error', title: 'Guardado, mas o teste falhou' }); }
+        }
+        App.rerender();
+      },
+    });
+  },
+  find: el => Alerts.data?.hooks.find(h => h.id === el.dataset.id),
 };
+Object.assign(ACTIONS, {
+  'hook-new': () => Alerts.form(null),
+  'hook-edit': el => {
+    const h = Alerts.find(el); if (!h) return;
+    Alerts.form(h);
+  },
+  'hook-toggle': async el => {
+    const h = Alerts.find(el); if (!h) return;
+    try {
+      const r = await post(`/alerts/hooks/${h.id}/enabled`, { enabled: !h.enabled });
+      UI.toast(h.enabled ? `«${h.name}» desligado.` : r.switched_on ? `«${h.name}» ligado. Os avisos estavam desligados e ficaram ligados.` : `«${h.name}» ligado.`, { type: 'success' });
+    } catch (e) { UI.toast(e.message, { type: 'error' }); }
+    App.rerender();
+  },
+  'hook-test': el => {
+    const h = Alerts.find(el); if (!h) return;
+    UI.form({
+      title: 'Testar ' + h.name, icon: 'bell', submitLabel: 'Enviar teste', values: { event: 'deploy.success' },
+      fields: [{ name: 'event', label: 'Mensagem de exemplo', type: 'choice', wide: true, options: HOOK_SAMPLES.map(([value, label]) => ({ value, label })) }],
+      async onSubmit(v) {
+        try { const r = await post(`/alerts/hooks/${h.id}/test`, { event: v.event }); UI.toast(r.alerts_on ? 'Teste enviado. Confirma no canal.' : 'O teste chegou, mas os avisos estão desligados: liga-os no topo da página.', { type: r.alerts_on ? 'success' : 'warning' }); }
+        finally { App.rerender(); }
+      },
+    });
+  },
+  'hook-delete': el => { const h = Alerts.find(el); if (h) operation({ title: 'Apagar ' + h.name, danger: true, icon: 'trash', confirmLabel: 'Apagar', message: 'O painel deixa de enviar avisos para este endereço. O webhook continua a existir no outro serviço.', request: () => api('/alerts/hooks/' + h.id, { method: 'DELETE' }), success: 'Webhook apagado.' }); },
+});
 
 /* ---------------- actions: users and 2FA ---------------- */
+// quem pede confirma com a sua própria palavra-passe (e código, se tiver 2FA): uma sessão esquecida aberta não chega para mudar contas
+const confirmFields = (showIf, help = '') => [
+  { name: 'confirm_password', label: 'A tua palavra-passe', type: 'password', required: true, wide: true, autocomplete: 'current-password', help, ...(showIf ? { showIf } : {}) },
+  { name: 'confirm_code', label: 'O teu código 2FA (se o tiveres ativo)', mono: true, maxlength: 20, wide: true, autocomplete: 'one-time-code', ...(showIf ? { showIf } : {}) },
+];
 const recoveryDialog = codes => { const h = UI.dialog({ title: '2FA ativo', icon: 'shield-check', size: 'sm', onClose: () => { if (Net.twofaReload) location.reload(); }, body:`${H.notice('Guarda estes códigos de recuperação num sítio seguro. Cada um funciona uma só vez e não voltam a ser mostrados.', 'warning')}<pre class="code recovery">${codes.map(esc).join('\n')}</pre>` }); h.setFooter(`<button class="button" data-copy="${esc(codes.join('\n'))}">${icon('copy')}Copiar</button><button class="button primary" data-close>Guardei os códigos</button>`); };
 Object.assign(ACTIONS, {
   '2fa-setup': async () => {
@@ -112,30 +176,41 @@ Object.assign(ACTIONS, {
     title: 'Novo utilizador', icon: 'users', submitLabel: 'Criar utilizador',
     fields: [{ name: 'username', label: 'Nome de utilizador', required: true, minlength: 3, maxlength: 64, pattern: '[A-Za-z0-9._@-]+', patternMessage: 'Letras, números e . _ @ -', wide: true },
       { name: 'password', label: 'Palavra-passe inicial', type: 'password', required: true, minlength: 12, wide: true, help: 'Pelo menos 12 caracteres. A pessoa deve alterá-la no primeiro acesso.' },
-      { name: 'role', label: 'Função', type: 'choice', wide: true, options: Object.entries(ROLE_LABEL).map(([value, [, label]]) => ({ value, label, description: ROLE_HELP[value] })), value: 'operator' }],
+      { name: 'role', label: 'Função', type: 'choice', wide: true, options: Object.entries(ROLE_LABEL).map(([value, [, label]]) => ({ value, label, description: ROLE_HELP[value] })), value: 'operator' }, ...confirmFields(d => d.role === 'admin', 'Um administrador pode tudo neste servidor.')],
     async onSubmit(v) { await post('/users', v); UI.toast('Utilizador criado.', { type: 'success' }); App.rerender(); },
   }),
   'user-edit': el => UI.form({
     title: 'Editar ' + el.dataset.name, icon: 'users', submitLabel: 'Guardar', values: { role: el.dataset.role },
     fields: [{ name: 'role', label: 'Função', type: 'choice', wide: true, options: Object.entries(ROLE_LABEL).map(([value, [, label]]) => ({ value, label, description: ROLE_HELP[value] })) },
-      { name: 'password', label: 'Nova palavra-passe (opcional)', type: 'password', minlength: 12, wide: true, help: 'Deixa vazio para manter. Ao alterar, as sessões desta pessoa terminam.' }],
-    async onSubmit(v) { await patch('/users/' + el.dataset.id, { role: v.role, password: v.password || null }); UI.toast('Utilizador atualizado.', { type: 'success' }); App.rerender(); },
+      { name: 'password', label: 'Nova palavra-passe (opcional)', type: 'password', minlength: 12, wide: true, help: 'Deixa vazio para manter. Ao alterar, as sessões desta pessoa terminam.' },
+      ...confirmFields(d => !!d.password || (d.role === 'admin' && el.dataset.role !== 'admin'), 'Mudar a palavra-passe ou dar acesso de administrador pede a tua confirmação.')],
+    async onSubmit(v) { await patch('/users/' + el.dataset.id, { role: v.role, password: v.password || null, confirm_password: v.confirm_password || '', confirm_code: v.confirm_code || '' }); UI.toast('Utilizador atualizado.', { type: 'success' }); App.rerender(); },
   }),
   'user-delete': el => operation({ title: 'Apagar ' + el.dataset.name, danger: true, icon: 'trash', confirmLabel: 'Apagar', message: `A conta <strong>${esc(el.dataset.name)}</strong> e as suas sessões são removidas.`, request: () => api('/users/' + el.dataset.id, { method: 'DELETE' }), success: 'Utilizador apagado.' }),
-  'user-2fa-reset': el => operation({ title: 'Repor 2FA de ' + el.dataset.name, danger: true, icon: 'lock', confirmLabel: 'Repor', message: 'O 2FA desta conta é desligado; a pessoa pode voltar a ativá-lo depois de entrar.', request: () => post(`/users/${el.dataset.id}/2fa/reset`), success: '2FA reposto.' }),
+  'user-2fa-reset': el => UI.form({
+    title: 'Repor 2FA de ' + el.dataset.name, icon: 'lock', submitLabel: 'Repor 2FA',
+    intro: H.notice('O 2FA desta conta é desligado; a pessoa pode voltar a ativá-lo depois de entrar.', 'warning'),
+    fields: confirmFields(),
+    async onSubmit(v) { await post(`/users/${el.dataset.id}/2fa/reset`, v); UI.toast('2FA reposto.', { type: 'success' }); App.rerender(); },
+  }),
 
   /* ---------- alerts ---------- */
-  'alerts-master': el => { const on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-checked', on); },
+  'alerts-enable': async () => {
+    try { await post('/alerts/enable'); UI.toast('Avisos ligados. Usa «Testar» para confirmar que chegam.', { type: 'success' }); App.rerender(); } catch (e) { UI.toast(e.message, { type: 'error' }); }
+  },
+  'alerts-master': async el => {       // muda logo: à espera de «Guardar» ficava desligado sem ninguém dar por isso
+    const on = !el.classList.contains('on');
+    try { await post('/alerts/switch', { enabled: on }); UI.toast(on ? 'Avisos ligados.' : 'Avisos desligados: ninguém é avisado se algo falhar.', { type: on ? 'success' : 'warning' }); } catch (e) { UI.toast(e.message, { type: 'error' }); }
+    App.rerender();
+  },
   'alerts-email-toggle': el => { const on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-checked', on); },
   'alerts-telegram-toggle': el => { const on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-checked', on); },
-  'alerts-webhook-toggle': el => { const on = !el.classList.contains('on'); el.classList.toggle('on', on); el.setAttribute('aria-checked', on); },
   'alerts-save': async () => {
-    const f = $('#alerts-form'), e = $('#alerts-email'), t = $('#alerts-telegram'), w = $('#alerts-webhook'), master = $('[data-action="alerts-master"]');
+    const f = $('#alerts-form'), e = $('#alerts-email'), t = $('#alerts-telegram'), master = $('[data-action="alerts-master"]');
     const body = {
-      enabled: master.classList.contains('on'), levels: ['warning', 'danger', 'update', 'info'].filter(k => f.elements['lvl-' + k].checked), cooldown_hours: Number(f.cooldown.value) || 6,
+      enabled: !!master?.classList.contains('on'), levels: ['warning', 'danger', 'update', 'info'].filter(k => f.elements['lvl-' + k].checked), cooldown_hours: Number(f.cooldown.value) || 6,
       email: { enabled: $('[data-action="alerts-email-toggle"]').classList.contains('on'), host: e.host.value.trim(), port: Number(e.port.value) || 587, security: e.security.value, username: e.username.value.trim(), sender: e.sender.value.trim(), to: e.to.value.trim(), password: e.password.value || null },
       telegram: { enabled: $('[data-action="alerts-telegram-toggle"]').classList.contains('on'), chat_id: t.chat_id.value.trim(), token: t.token.value || null },
-      webhook: { enabled: $('[data-action="alerts-webhook-toggle"]').classList.contains('on'), kind: w.kind.value, url: w.url.value.trim() || null, secret: w.secret.value || null },
     };
     await post('/alerts', body); UI.toast('Alertas guardados.', { type: 'success' }); App.rerender();
   },

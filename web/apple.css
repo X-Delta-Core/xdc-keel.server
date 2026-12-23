@@ -479,7 +479,7 @@ svg.bars rect { animation-duration: .35s; }
 .topbar { -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); }
 /* Modo leve (Definições → Aparência, ou automático em máquinas fracas): sem desfoques nem animações decorativas. */
 :root.lite *, :root.lite *::before, :root.lite *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-:root.lite .topbar, :root.lite dialog.ui-dialog, :root.lite .popover, :root.lite .toast, :root.lite .palette, :root.lite .update-banner { background: var(--surface); }
+:root.lite .topbar, :root.lite dialog.ui-dialog, :root.lite .popover, :root.lite .toast, :root.lite .palette, :root.lite .new-version { background: var(--surface); }
 :root.lite .page > *, :root.lite svg.bars rect, :root.lite .live-dot, :root.lite .live-pt, :root.lite .status-pill.ok i, :root.lite .auth-aura i, :root.lite .chart, :root.lite .sp { animation: none !important; }
 :root.lite .sidebar, :root.lite .sidebar * { transition: none !important; }
 
@@ -677,13 +677,13 @@ svg.bars rect { animation-duration: .35s; }
 .site-thumb .thumb-empty { display: grid; justify-items: center; gap: 8px; padding: 12px; text-align: center; font-size: 12px; }
 .site-thumb.busy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--text) 8%, transparent) 50%, transparent 70%); background-size: 220% 100%; animation: thumb-shine 1.4s linear infinite; }
 .site-thumb .status-pill { position: absolute; top: 8px; left: 8px; z-index: 1; backdrop-filter: blur(8px); background: color-mix(in srgb, var(--surface) 80%, transparent); }
-.site-meta { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 0 4px; }
-.site-title { display: grid; flex: 1; min-width: 0; gap: 2px; }
-.site-name { color: var(--text); font-weight: 650; font-size: 14.5px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* o nome fica com a linha toda (parte em vez de cortar) e os botões passam para baixo, alinhados no fundo do cartão */
+.site-meta { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; padding: 0 4px; }
+.site-title { display: grid; flex: 1; align-content: start; min-width: 0; gap: 2px; }
+.site-name { color: var(--text); font-weight: 650; font-size: 14.5px; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere; }
 .site-name:hover { text-decoration: underline; }
-.site-title small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.site-tools { display: flex; flex: none; gap: 2px; opacity: .75; transition: opacity .15s; }
-.site-card:hover .site-tools, .site-card:focus-within .site-tools { opacity: 1; }
+.site-title small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.site-tools { display: flex; flex: none; align-items: center; gap: 2px; }
 .site-card .app-alert { margin: 0 4px; }
 .site-thumb.mini { display: inline-grid; flex: none; width: 56px; aspect-ratio: 16 / 10; border-radius: 6px; margin-right: 10px; vertical-align: middle; }
 .site-thumb.mini .tile { transform: scale(.8); }
@@ -776,7 +776,10 @@ svg.bars rect { animation-duration: .35s; }
 }
 /* 12.11 · ecrãs táteis: 44 px de área tocável em botões, separadores, chips e linhas de ação, mesmo que o desenho seja menor */
 @media (pointer: coarse) {
-  .button, .icon-button, .tabs > a, .tabs > button, .chip, .seg button, .button-group > button, .button-group > a, .switch-btn, .vtab, .nav-a { min-height: 44px; }
+  .button, .icon-button, .tabs > a, .tabs > button, .chip, .seg button, .button-group > button, .button-group > a, .vtab, .nav-a { min-height: 44px; }
+  /* o interruptor mantém a forma; a área que se toca é que cresce à volta dele */
+  .switch-btn { position: relative; }
+  .switch-btn::after { content: ""; position: absolute; inset: -10px -4px; }
   .icon-button { min-width: 44px; }
   .button.tiny, .button.sm { min-height: 40px; }
   th button, th .sort { min-height: 40px; }
@@ -866,6 +869,134 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px
   .topbar .top-actions { flex: none; }
 }
 @media (min-width: 700px) and (max-width: 860px) { .topbar .command-trigger > span:not(#top-orb), .topbar .command-trigger kbd { display: none; } .topbar .command-trigger { flex: 0 0 44px; justify-content: center; } }
+/* 0.9.4 · no telemóvel a pesquisa é um botão ao lado das ações, em vez de uma barra vazia que ocupava uma linha em todas as páginas */
+@media (max-width: 699px) {
+  .topbar .breadcrumb { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .topbar .command-trigger { order: 0; flex: 0 0 44px; min-width: 44px; padding: 0; justify-content: center; background: transparent; }
+  .topbar .command-trigger > span, .topbar .command-trigger kbd { display: none; }
+  .topbar .command-trigger > svg { margin: 0; }
+  .topbar { gap: 4px; } .topbar .top-actions { gap: 0; }
+}
+@media (max-width: 480px) { #tour-btn, #breadcrumb > a, #breadcrumb > .slash { display: none; } }      /* o título da página cabe; o tour abre pela pesquisa */
+:root .search-field > input[type], :root .set-search input[type] { background: transparent; box-shadow: none; }      /* no tema claro via-se uma caixa dentro da caixa */
+@media (max-width: 560px) { .maint-card .button-group { display: flex; flex-wrap: wrap; gap: 6px; background: none; box-shadow: none; } }
+/* 0.9.4 · webhooks */
+.hook-row .hook-state { margin-top: 3px; } .hook-row .bad { color: var(--danger); }
+.hook-row { padding-inline: 20px; } .hook-row .set-control { flex-wrap: nowrap; }
+@media (max-width: 640px) { .hook-row .set-control { flex-wrap: wrap; } .hook-row .switch-btn { margin-left: auto; } }
+/* 0.9.4 · revisão da interface: contraste de 4,5:1, nada abaixo de 11 px e alvos fáceis de acertar */
+.chip.active, .ready-dot.info { color: var(--acc2); } .chip.active { border-color: var(--acc-line); }
+:root.t-claro :is(.chip.active, .ready-dot.info) { color: color-mix(in srgb, var(--acc2) 82%, #000); }
+.ready-dot:not(.ok, .warn, .info) { color: var(--text-2); }
+kbd, .count, .tabs .count, .core small, .chip .n { font-size: 11px; }
+.mini-title { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; }
+:root.t-claro .button.danger:not(.solid) { color: #ad2540; }
+.xdc-sign { opacity: .75; }
+.maint-card .button-group { gap: 6px; }
+/* ligações de uma linha: a área que se toca cresce sem mexer no desenho */
+.site-name, .app-url, .brand-name > .brand-home, .page-head .crumbs a, .section-link, .pager .dt-nav { position: relative; }
+.site-name::after, .app-url::after, .brand-name > .brand-home::after, .page-head .crumbs a::after { content: ""; position: absolute; inset: -5px -2px; }
+.check:has(> input[type="checkbox"]) { min-height: 28px; }
+@media (pointer: coarse) {
+  .site-name::after, .app-url::after, .brand-name > .brand-home::after, .page-head .crumbs a::after { inset: -12px -4px; }
+  .section-link::after, .pager .dt-nav::after { content: ""; position: absolute; inset: -8px -2px; }
+  .check:has(> input[type="checkbox"]) { min-height: 44px; }
+  .topbar .command-trigger, .color-ball, .mode-switch button, .dt-size select, .search input, .account .icon-button, .sidebar .brand > .brand-home:first-child { min-height: 44px; }
+  .pager { gap: 8px; }
+}
+@media (max-width: 560px) {
+  .notice > .button { flex: 1 1 100%; } .notice:has(> .button) { flex-wrap: wrap; } .notice:has(> .button) > .grow2 { flex: 1 1 0; }
+}
+/* 0.9.4 · nenhum controlo com o desenho do navegador: números, horas, ficheiros, barras, secções que abrem e interruptores */
+:root { scrollbar-color: color-mix(in srgb, var(--text) 26%, transparent) transparent; }
+input[type=number] { -moz-appearance: textfield; appearance: textfield; font-variant-numeric: tabular-nums; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input:is([type=time], [type=date], [type=datetime-local]) { font-variant-numeric: tabular-nums; }
+input:is([type=time], [type=date], [type=datetime-local])::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+input:is([type=time], [type=date], [type=datetime-local])::-webkit-datetime-edit-field:focus { background: var(--acc-solid); color: var(--acc-ink, #fff); border-radius: 4px; outline: 0; }
+@media (pointer: fine) { input[type=time]::-webkit-calendar-picker-indicator { display: none; } }
+input[type=file]:not([hidden]) { padding: 5px 12px 5px 5px; color: var(--muted); }
+input[type=file]::file-selector-button { margin-right: 12px; padding: 6px 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+html:root input[type=range]:not(.hue-range) { -webkit-appearance: none; appearance: none; height: 28px; min-height: 28px; padding: 0; border: 0; background: none; box-shadow: none; cursor: pointer; }
+input[type=range]:not(.hue-range)::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+input[type=range]:not(.hue-range)::-moz-range-track { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+input[type=range]:not(.hue-range)::-moz-range-progress { height: 5px; border-radius: 999px; background: var(--acc); }
+input[type=range]:not(.hue-range)::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8.5px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .5px #0003, 0 2px 6px #0004; }
+input[type=range]:not(.hue-range)::-moz-range-thumb { width: 22px; height: 22px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 .5px #0003, 0 2px 6px #0004; }
+html:root input[type=range]:not(.hue-range):focus-visible { outline: 3px solid color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: 2px; border-radius: 999px; }
+progress { -webkit-appearance: none; appearance: none; height: 6px; border: 0; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 10%, transparent); }
+progress::-webkit-progress-bar { background: transparent; } progress::-webkit-progress-value { background: var(--acc); border-radius: 999px; } progress::-moz-progress-bar { background: var(--acc); }
+/* secções que abrem: a mesma seta em todas, a rodar (as que já têm ícone próprio ficam de fora) */
+summary { list-style: none; cursor: pointer; } summary::-webkit-details-marker { display: none; }
+details:not(.fold, .menu-more, .traffic-more) > summary::before { content: ""; display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 10px 0 3px; border: solid currentColor; border-width: 0 1.7px 1.7px 0; border-radius: 1px; opacity: .85; transform: rotate(-45deg); transition: transform .2s var(--spring, ease-out); vertical-align: 1px; }
+details:not(.fold, .menu-more, .traffic-more)[open] > summary::before { transform: rotate(45deg); }
+.disclose > summary > :first-child { margin-right: auto; }
+summary:focus-visible { outline: 3px solid color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: 2px; border-radius: 8px; }
+/* um só interruptor: o dos formulários fica igual ao dos cartões */
+.switch { width: 44px; height: 24px; } .switch span::after { width: 20px; height: 20px; }
+.switch input:checked + span { background: var(--acc); } .switch input:checked + span::after { transform: translateX(20px); }
+.switch input:focus-visible + span, .switch-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: 2px; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { details > summary::before, .switch span::after { transition: none; } }
+/* os campos e listas que tinham moldura própria voltam ao desenho comum */
+html:root :is(.visits-site-pick select, .net-row input) { min-height: 40px; height: 40px; padding-block: 0; border: 0; border-radius: var(--r-field); background-color: color-mix(in srgb, var(--surface-2) 70%, transparent); box-shadow: 0 0 0 1px var(--glass-line) inset; font-size: 14px; }
+html:root .dt-size select { border: 0; border-radius: 10px; background-color: color-mix(in srgb, var(--surface-2) 70%, transparent); box-shadow: 0 0 0 1px var(--glass-line) inset; }
+html:root.t-claro :is(.visits-site-pick select, .net-row input, .dt-size select) { background-color: #fff; box-shadow: 0 0 0 1px #1a2a5a24 inset; }
+/* cartões de escolha: um só desenho para tipo de projeto, modo de acesso, fornecedor de email e opções dos diálogos */
+html:root :is(.pick, .access-mode, .mail-preset, .choice) { border: 0; border-radius: 16px; background: var(--glass-2); box-shadow: 0 0 0 1px var(--glass-line); }
+html:root.t-claro :is(.pick, .access-mode, .mail-preset, .choice) { background: #fff; box-shadow: 0 0 0 1px #1a2a5a24; }
+html:root :is(.pick, .access-mode, .mail-preset, .choice):hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--acc) 40%, var(--glass-line)); }
+html:root :is(.pick.on, .access-mode[aria-pressed=true], .mail-preset[aria-pressed=true], .choice:has(input:checked)) { background: color-mix(in srgb, var(--acc) 10%, var(--surface-2)); box-shadow: 0 0 0 2px var(--acc); }
+html:root :is(.pick, .access-mode, .mail-preset):focus-visible, html:root .choice:has(input:focus-visible) { outline: 3px solid color-mix(in srgb, var(--acc) 70%, transparent); outline-offset: 3px; }
+/* controlo segmentado: o fundo tem de se ver também em cima de um cartão */
+html:root :is(.set-control, .panel-head) .button-group { border: 0; border-radius: 999px; padding: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+html:root :is(.set-control, .panel-head) .button-group > button { border-radius: 999px; padding-inline: 13px; } html:root :is(.set-control, .panel-head) .button-group > button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 4px #0002; }
+html:root:not(.t-claro) :is(.set-control, .panel-head) .button-group > button.active { background: color-mix(in srgb, var(--text) 20%, var(--surface)); }
+@media (max-width: 900px) {      /* um interruptor sozinho fica à direita do texto, como nas Definições do telemóvel */
+  .set-row:has(> .set-control > .switch-btn:only-child) { grid-template-columns: minmax(0, 1fr) auto; } .set-row:has(> .set-control > .switch-btn:only-child) .set-control { justify-content: flex-end; }
+}
+/* campo com botão ou unidade lá dentro: uma só caixa, com o realce à volta de tudo */
+html:root :is(.input-group, .copy-field) { align-items: center; min-height: 40px; border-radius: var(--r-field); background: color-mix(in srgb, var(--surface-2) 70%, transparent); box-shadow: 0 0 0 1px var(--glass-line) inset; }
+html:root.t-claro :is(.input-group, .copy-field) { background: #ffffffb3; box-shadow: 0 0 0 1px #1a2a5a24 inset; }
+html:root :is(.input-group, .copy-field) > input, html:root :is(.input-group, .copy-field) > input:is(:hover, :focus) { flex: 1; min-width: 0; border: 0; border-radius: var(--r-field); outline: 0; background: transparent; box-shadow: none; }
+html:root :is(.input-group, .copy-field):focus-within { box-shadow: 0 0 0 1px var(--acc) inset, 0 0 0 4px var(--brand-ring); }
+html:root .field.invalid .input-group { box-shadow: 0 0 0 1px var(--danger) inset, 0 0 0 4px color-mix(in srgb, var(--danger) 25%, transparent); }
+html:root .input-group > .addon { flex: none; padding: 0 0 0 13px; border: 0; background: none; font-size: 13px; } html:root .input-group > .addon.after { padding: 0 13px 0 0; }
+html:root .input-group .icon-button { flex: none; margin-right: 4px; border: 0; border-radius: 999px; background: transparent; } html:root .input-group .icon-button:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
+html:root .copy-field .button { flex: none; min-height: 32px; height: 32px; margin-right: 4px; border-radius: 999px; }
+/* diálogos: vidro mais opaco, para o texto da página não se misturar com o do diálogo */
+html:root dialog.ui-dialog { background: color-mix(in srgb, var(--surface) 96%, transparent); }
+/* Consola: a mesma moldura dos outros cartões, cantos incluídos */
+html:root .console-page .console-panel { border: 0; border-radius: var(--r-card); box-shadow: 0 0 0 1px var(--border); } html:root .console-page .console-stage { border-radius: 0; }
+/* páginas das tabelas: setas redondas como os outros botões de ícone */
+html:root .pager button { min-width: 32px; min-height: 32px; border: 0; border-radius: 999px; font-size: 12px; background: transparent; } html:root .pager button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+html:root .pager button.active { background: var(--acc-solid); color: var(--acc-ink, #fff); } html:root .pager .dt-nav { font-size: 16px; }
+@media (max-width: 900px) { html:root .pager button { min-width: 40px; min-height: 40px; } }
+:root.t-claro .ready-dot > b { color: inherit; } :root.t-claro .ready-dot.warn { color: #8a4b00; }
+:root.t-claro .nav-count.warn { background: #ffedd1; color: #8a4b00; } :root.t-claro .nav-count.bad { background: #ffe3e4; color: #b3182b; }
+/* Servidor → Ligações */
+.nf-page { display: grid; gap: 22px; } .nf-page > * { min-width: 0; margin: 0; }
+.nf-hero { display: flex; align-items: center; gap: 18px; padding: 20px 22px; }
+.nf-hero-text { flex: 1; min-width: 0; } .nf-hero h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.015em; } .nf-hero p { margin: 4px 0 0; color: var(--muted); line-height: 1.45; }
+.nf-trail { flex: none; width: 150px; height: 36px; fill: var(--success); stroke: none; opacity: .85; } .nf-trail .bad { fill: var(--danger); }
+.nf-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.nf-id .set-ico, .nf-order .set-ico { width: 32px; height: 32px; border-radius: 9px; } .nf-id .set-ico svg, .nf-order .set-ico svg { width: 18px; height: 18px; }
+.nf-rank { flex: none; width: 14px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+.nf-row small { overflow-wrap: anywhere; }
+.nf-steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.nf-steps li { display: flex; gap: 10px; } .nf-steps svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--muted); }
+.nf-steps .ok svg { color: var(--success); } .nf-steps .bad svg { color: var(--danger); }
+.nf-steps strong { display: block; font-weight: 550; } .nf-steps small { display: block; margin-top: 2px; color: var(--muted); line-height: 1.45; } .nf-steps .wait strong { color: var(--muted); }
+.set-card > .nf-usage { padding: 0 18px 16px; border-top: 0; } .nf-usage .bar { margin: 0; }
+.nf-order { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.nf-order-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--text) 5%, transparent); }
+@media (max-width: 640px) {
+  .nf-hero { flex-wrap: wrap; padding: 16px; } .nf-hero-text { flex: 1 1 60%; } .nf-trail { width: 100%; }
+  .nf-row .set-control { padding-left: 70px; } .nf-row .set-control > .icon-button { margin-left: auto; }
+}
+/* 0.9.4 · pontos de estado dos cartões da Visão geral e grupos do «Servidor pronto» */
+.kpi .k-dot.ok { background: var(--success); } .kpi .k-dot.warn { background: var(--warning); } .kpi .k-dot.bad { background: var(--danger); }
+.ready-group { margin: 0; padding: 12px 10px 4px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.ready-group:first-child { padding-top: 4px; }
 /* 0.9.1 · listas «chave: valor» (`.kv`) nunca espremem o valor: a etiqueta ocupa no máximo 45% e no telemóvel ficam uma por baixo
    da outra (antes, uma etiqueta comprida deixava o valor numa coluna de uma letra) */
 .kv { grid-template-columns: fit-content(45%) minmax(0, 1fr); }

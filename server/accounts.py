@@ -256,16 +256,34 @@ def users_list():
     return [_public(u) for u in store.query('SELECT * FROM users ORDER BY id')]
 
 
-class UserIn(BaseModel):
+class Confirmation(BaseModel):
+    """Quem está a pedir confirma que é mesmo quem diz: com a sessão roubada não chega."""
+    confirm_password: str = Field('', max_length=256)
+    confirm_code: str = Field('', max_length=20)
+
+
+def confirm_actor(request, data):
+    """Palavra-passe (e 2FA, se o tiver) de quem pede: trocar palavras-passe, desligar o 2FA de alguém ou criar administradores
+    dava a uma sessão roubada a conta para sempre."""
+    actor = current_user(request)
+    if not (data and data.confirm_password):
+        raise HTTPException(403, 'Confirma com a tua palavra-passe.')
+    confirm_identity(actor, data.confirm_password, data.confirm_code)
+    return actor
+
+
+class UserIn(Confirmation):
     username: str = Field(min_length=3, max_length=64, pattern=r'^[A-Za-z0-9._@-]+$')
     password: str = Field(min_length=12, max_length=256)
     role: str = 'operator'
 
 
 @router.post('/users')
-def user_create(data: UserIn):
+def user_create(data: UserIn, request: Request):
     if data.role not in ROLES:
         raise HTTPException(400, 'Função inválida.')
+    if data.role == 'admin':
+        confirm_actor(request, data)
     if store.query('SELECT id FROM users WHERE username=?', (data.username,)):
         raise HTTPException(409, 'Já existe um utilizador com esse nome.')
     salt = secrets.token_hex(16)
@@ -275,7 +293,7 @@ def user_create(data: UserIn):
     return _public(store.query('SELECT * FROM users WHERE username=?', (data.username,))[0])
 
 
-class UserPatch(BaseModel):
+class UserPatch(Confirmation):
     role: str | None = None
     password: str | None = Field(None, min_length=12, max_length=256)
 
@@ -290,12 +308,18 @@ def user_patch(uid: int, data: UserPatch, request: Request):
             raise HTTPException(400, 'Função inválida.')
         if (target.get('role') or 'admin') == 'admin' and data.role != 'admin' and len(_admins()) <= 1:
             raise HTTPException(409, 'Tem de existir pelo menos um administrador.')
+    actor = current_user(request)
+    if data.password or (data.role == 'admin' and (target.get('role') or 'admin') != 'admin'):
+        confirm_actor(request, data)
+    if data.role is not None:
         store.execute('UPDATE users SET role=? WHERE id=?', (data.role, uid))
     if data.password:
         salt = secrets.token_hex(16)
         store.execute('UPDATE users SET salt=?, password=? WHERE id=?', (salt, store.password_hash(data.password, salt), uid))
-        store.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
-    store.audit('user.updated', f"{target['username']} · {data.role or ''}{' · palavra-passe' if data.password else ''}")
+        # todas as sessões da conta saem, menos esta (a de quem acabou de confirmar que é o dono)
+        here = hashlib.sha256(request.cookies.get('xdc_session', '').encode()).hexdigest()
+        store.execute('DELETE FROM sessions WHERE (user_id=? OR user_id IS NULL) AND token<>?', (uid, here))
+    store.audit('user.updated', f"{target['username']} · {data.role or ''}{' · palavra-passe' if data.password else ''}", actor=actor['username'])
     return _public(store.query('SELECT * FROM users WHERE id=?', (uid,))[0])
 
 
@@ -316,12 +340,13 @@ def user_delete(uid: int, request: Request):
 
 
 @router.post('/users/{uid}/2fa/reset')
-def user_2fa_reset(uid: int):
+def user_2fa_reset(uid: int, request: Request, data: Confirmation | None = None):
     target = (store.query('SELECT * FROM users WHERE id=?', (uid,)) or [None])[0]
     if not target:
         raise HTTPException(404, 'Utilizador não encontrado.')
+    actor = confirm_actor(request, data)
     store.execute('UPDATE users SET totp_secret=NULL, totp_enabled=0, recovery=NULL WHERE id=?', (uid,))
-    store.audit('2fa.reset', target['username'])
+    store.audit('2fa.reset', target['username'], actor=actor['username'])
     return {'ok': True}
 
 
@@ -365,5 +390,5 @@ def twofa_disable(data: DisableIn, request: Request):
     user = current_user(request)
     confirm_identity(user, data.password, data.code)
     store.execute('UPDATE users SET totp_secret=NULL, totp_enabled=0, recovery=NULL WHERE id=?', (user['id'],))
-    store.audit('2fa.disabled', user['username'])
+    store.audit('2fa.disabled', user['username'], actor=user['username'])
     return {'ok': True}

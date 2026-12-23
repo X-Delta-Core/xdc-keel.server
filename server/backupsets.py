@@ -608,11 +608,12 @@ def run(log=print, only=None, task_id=None):
 
 def _warn(t, results, failed_db):
     try:
-        from . import alerts
+        from . import alerts, notify
         cfg = alerts.config()
         if cfg.get('enabled'):
             bad = [r.get('error', '') for r in results.values() if not r['ok']]
-            alerts.dispatch(f"Falha na cópia de segurança «{t['name']}»", '\n'.join(bad + failed_db) or 'Consulta o painel.', cfg)
+            subject, why = f"Falha na cópia de segurança «{t['name']}»", '\n'.join(bad + failed_db)
+            alerts.dispatch(subject, why or 'Consulta o painel.', cfg, 'danger', event=notify.event('backup', subject, level='danger', error=why, action='Abre Definições → Backups e corre a tarefa outra vez.'))
     except Exception:
         pass
 

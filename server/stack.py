@@ -266,9 +266,16 @@ def build(site, release: Path, user, log, run):
             install_python(directory, user, log, run, component.get('start_command'))
 
 
+ASSEMBLY = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,150}')
+
+
 def entry_assembly(output: Path, preferred=''):
     """Nome da DLL que arranca a aplicação publicada: a que tem runtimeconfig.json."""
     names = sorted(p.name.removesuffix('.runtimeconfig.json') for p in output.glob('*.runtimeconfig.json'))
+    # o nome vem de um ficheiro que o build escreveu e entra na linha ExecStart do serviço: uma quebra de linha acrescentava «User=root»
+    strange = [n for n in names if not ASSEMBLY.fullmatch(n)]
+    if strange:
+        raise RuntimeError(f'Nome de aplicação .NET recusado: {strange[0][:80]!r}. Usa só letras, números, ponto, hífen e sublinhado.')
     if not names:
         raise RuntimeError('O dotnet publish não produziu uma aplicação executável (falta *.runtimeconfig.json). O projeto é uma biblioteca?')
     return (preferred if preferred in names else names[0]) + '.dll'
@@ -294,6 +301,7 @@ def unit_text(site, component, base: Path, user, home, quote):
     else:
         executable = '/bin/sh -c ' + quote('exec ' + component['start_command'])
     lines = '\n'.join(f'Environment="{x}"' for x in environment)
+    from . import deploy
     return f'''[Unit]
 Description=XDC site {site['id']} · {component['id']}
 After=network.target
@@ -314,7 +322,7 @@ ProtectHome=true
 ReadWritePaths={base} {home}
 CPUAccounting=true
 MemoryAccounting=true
-LimitNOFILE=65536
+{deploy.limit_lines(site)}LimitNOFILE=65536
 TasksMax=1024
 [Install]
 WantedBy=multi-user.target

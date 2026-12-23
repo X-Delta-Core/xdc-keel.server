@@ -36,7 +36,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import deploy, envfile, nginx, stack, store, system
+from . import deploy, envfile, nginx, safefs, stack, store, system
 
 router = APIRouter(prefix='/api')
 PREFIX = 'staging:'
@@ -366,7 +366,7 @@ ProtectHome=true
 ReadWritePaths={base} {home}
 CPUAccounting=true
 MemoryAccounting=true
-LimitNOFILE=65536
+{deploy.limit_lines(site)}LimitNOFILE=65536
 TasksMax=512
 [Install]
 WantedBy=multi-user.target
@@ -435,7 +435,7 @@ def write_staged_env(site):
     values = {**envfile.read(shared / '.env'), **overlay}
     keep = {k: v for k, v in values.items() if envfile.managed(k)}
     envfile.write(shared / STAGED_ENV, {k: v for k, v in values.items() if not envfile.managed(k)}, keep=keep)
-    system.run(['chown', f'{deploy.user_for(site)}:{deploy.user_for(site)}', str(shared / STAGED_ENV)], check=False)
+    safefs.chown(deploy.user_for(site), shared / STAGED_ENV, check=False)
     return shared / STAGED_ENV
 
 
@@ -645,13 +645,16 @@ def promote(slug, log):
     forget(slug)
     learned = rec.get('learned') or {}
     fresh = store.site(site_id) or site
+    before = fresh.get('active_config') or deploy.run_config(fresh)
     fresh.update(learned)
     commit = rec.get('commit') or {}
-    fresh.update(commit=commit.get('sha'), commit_info=commit, previous_commit=fresh.get('commit'), deployed_at=time.time(),
-                 previous=str(previous) if previous else None, status='deployed')
+    fresh.update(commit=commit.get('sha'), commit_info=commit, previous_commit=fresh.get('commit'), previous_commit_info=fresh.get('commit_info'),
+                 deployed_at=time.time(), previous=str(previous) if previous else None, status='deployed',
+                 active_config=deploy.run_config(site), previous_config=before if previous else None)
+    fresh.pop('rejected_sha', None)
     store.save_site(fresh)
     store.execute('DELETE FROM settings WHERE key=?', (f'git:status:site:{site_id}',))
-    deploy.prune_releases(base)
+    deploy.prune_releases(base, protect=deploy.protected_releases(fresh))
     from . import offline
     if fresh.get('offline') and offline.keeps_running(fresh):
         log('Site em desenvolvimento: a versão nova já está a correr e só quem tem a senha de desenvolvimento a vê.')
@@ -896,7 +899,7 @@ def env_save(site_id: str, data: EnvIn):
         else:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             envfile.write(path, values)
-            system.run(['chown', f'{deploy.user_for(site)}:{deploy.user_for(site)}', str(path)], check=False)
+            safefs.chown(deploy.user_for(site), path, check=False)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     store.audit('staging.env', f"{site_id} · {', '.join(values) or 'vazio'}")

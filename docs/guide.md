@@ -156,7 +156,19 @@ A full terminal in the browser (colours, `vim`, `htop`, history) with **copy and
 
 ### Connections and automatic failover
 
-*Server → Connections* shows the cable, Wi-Fi and 4G/5G USB modem with state, IP, gateway, signal and traffic. **Priorities** sets the order (for example cable > Wi-Fi > 4G/5G), how many consecutive failures trigger a switch and how many successes bring it back to the main link. Tick **4G/5G only as a backup** to save mobile data and set a monthly warning. **Wi-Fi** lists nearby networks and connects with a password; saved networks act as backups. Every switch is logged and sent as an alert. Changes ask for your password and, if they could cut the connection you are using, are undone automatically after 60 s unless the panel confirms it is still reachable.
+*Network → Connections and failover* shows the cable, Wi-Fi, 4G/5G dongle and phone in order of priority, and which one is in use. Automatic switching is off until you turn it on.
+
+- **Change the order** decides which one comes first. The **⋯** menu of each connection sets its name, its type and when to use it: in order, last resort only, or never.
+- **Speed** is fast, balanced or relaxed. **Advanced options** has the exact values: seconds between tests, failures before switching, good tests before returning, maximum response time and the addresses to test.
+- **Use** picks a connection by hand, for a time or until you change it. If it fails, the server still moves to the next one.
+- **Simulate a failure** treats the connection in use as dead for about a minute, without disconnecting anything.
+- **Find Wi-Fi** lists nearby networks. Saved networks have a priority and reconnect on their own.
+
+**4G/5G dongle.** Dongles with their own web page (for example, Huawei HiLink) work as soon as they are plugged in. The others need `modemmanager` and `usb-modeswitch` on the server, and the operator's APN: *Mobile data → Configure* has the usual ones for Portugal and Brazil, and takes any other. The PIN stays in a file only root can read. If something fails, the page shows which step stopped: dongle, SIM, network, data or internet. **Limit** sets a monthly allowance, and whether to alert or stop using mobile data at the end.
+
+**Phone.** Turn on USB internet sharing on the phone and connect it by cable: it shows up on its own. Over Bluetooth, pair it with the server first.
+
+Every switch is logged and, if you want, sent as an alert. Changes ask for your password and, if they could cut the connection you are using, are undone automatically after 60 s unless the panel confirms it is still reachable.
 
 ### Panel access security
 

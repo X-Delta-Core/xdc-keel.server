@@ -131,6 +131,20 @@ def inside_roots(path):
     rp = p.resolve()
     if not any(rp == r or rp.is_relative_to(r) for r in browse_roots()):
         raise ValueError('Caminho fora das pastas permitidas.')
+    if system.LINUX and rp.is_relative_to(PANEL):
+        raise ValueError('A pasta do painel não se pode usar aqui.')
+    return rp
+
+
+PANEL = Path(__file__).resolve().parents[1]
+
+
+def usable_folder(path):
+    """Uma pasta para publicar ou gerir ficheiros. Nem a do painel nem as que estão acima dela (/opt): escrever lá era mandar no
+    servidor inteiro. Para navegar até uma pasta usa-se `inside_roots`."""
+    rp = inside_roots(path)
+    if system.LINUX and PANEL.is_relative_to(rp):
+        raise ValueError(f'«{rp}» contém o próprio painel. Escolhe uma pasta só para este projeto.')
     return rp
 
 
@@ -280,9 +294,12 @@ def validate(data, existing=None):
         if a['build'] not in {'none', 'npm'}:
             raise ValueError('Build inválida.')
     if a['source'] == 'path':
-        a['path'] = str(inside_roots(a['path']))
+        a['path'] = str(usable_folder(a['path']))
         if not Path(a['path']).is_dir():
             raise ValueError('A pasta escolhida não existe.')
+    # o nome entra num comentário do ficheiro do Nginx: uma quebra de linha passava a ser configuração
+    if any(ord(c) < 32 or ord(c) == 127 for field in ('name', 'description') for c in str(a.get(field) or '') if field == 'name' or c not in '\n\r\t'):
+        raise ValueError('O nome não pode ter quebras de linha nem caracteres de controlo.')
     if any(c in a['start_command'] for c in '\n\r\x00'):
         raise ValueError('Comando de arranque inválido.')
     for origin in a['cors']:
@@ -338,7 +355,7 @@ def api_detail(api_id: str):
     return {'api': a, 'keys': keys, 'url': public_url(a), 'prefix': prefix(a), 'nginx': domain_conf(a['domain'], preview=a),
             'unit': unit_for(a) if a['runtime'] in {'node', 'python'} else None, 'user': user_for(a), 'root': str(API_ROOT / a['id']),
             'usage': usage, 'git': store.setting(gitops.status_key('api', api_id)),
-            'jobs': store.query('SELECT * FROM jobs WHERE kind LIKE ? ORDER BY created DESC LIMIT 15', (f'api.{api_id}.%',))}
+            'jobs': store.query('SELECT id, kind, status, created, finished, LENGTH(log) AS size FROM jobs WHERE kind LIKE ? ORDER BY created DESC LIMIT 15', (f'api.{api_id}.%',))}
 
 
 class ApiPatch(BaseModel):
@@ -727,6 +744,7 @@ def deploy_api(api_id, log):
         elif not _wait_port(a['port'], 3):
             log(f"Aviso: nada escuta em 127.0.0.1:{a['port']} neste momento.")
         a.update(status='deployed', deployed_at=time.time())
+        a.pop('rejected_sha', None)
         save(a)
         publish_domain(a['domain'], log)
     except Exception:
@@ -737,7 +755,7 @@ def deploy_api(api_id, log):
         save(a)
         raise
     if a['source'] == 'git':
-        deploy.prune_releases(base)
+        deploy.prune_releases(base, protect=[a.get('previous')])
         store.execute('DELETE FROM settings WHERE key=?', (gitops.status_key('api', api_id),))
     log(f'API publicada em {public_url(a)}')
 
@@ -749,12 +767,25 @@ def rollback_api(api_id, log):
     if a.get('source') != 'git' or not a.get('previous') or not Path(a['previous']).is_dir():
         raise RuntimeError('Não existe uma release anterior.')
     current = (base / 'current').resolve()
+
+    def start():
+        if a['runtime'] in {'node', 'python'}:
+            system.run(['systemctl', 'restart', unit_for(a)])
+            if not _wait_port(a['port']):
+                raise RuntimeError(f"a API não abriu a porta {a['port']}")
     deploy.switch(base / 'current', Path(a['previous']))
-    if a['runtime'] in {'node', 'python'}:
-        system.run(['systemctl', 'restart', unit_for(a)])
-    a.update(previous=str(current), commit=a.get('previous_commit'), previous_commit=a.get('commit'), deployed_at=time.time())
+    try:
+        start()
+    except Exception as exc:
+        deploy.switch(base / 'current', current)
+        try:
+            start()
+        except Exception as again:
+            raise RuntimeError(f'Não consegui voltar atrás ({exc}) e a versão que estava no ar também não respondeu ({again}).') from exc
+        raise RuntimeError(f'Não voltei atrás: a versão anterior não respondeu ({exc}). A que estava no ar continua a funcionar.') from exc
+    a.update(previous=str(current), commit=a.get('previous_commit'), previous_commit=a.get('commit'), deployed_at=time.time(), rejected_sha=a.get('commit'))
     save(a)
-    log('Release anterior restaurada.')
+    log('✓ Versão anterior reposta' + (' e a responder.' if a['runtime'] in {'node', 'python'} else '.'))
 
 
 def _uid(a):
@@ -781,7 +812,8 @@ def domain_conf(domain, preview=None):
                         "        proxy_set_header X-Request-Id $request_id;\n        proxy_set_header X-XDC-Client $xdc_client;\n"
                         "        proxy_set_header Authorization \"\";\n        proxy_set_header X-API-Key \"\";\n        proxy_hide_header X-Powered-By;\n"
                         f"        proxy_pass http://127.0.0.1:{a['port']}/;")
-        body.append(f'''    # API {a['id']} · {a['name']}
+        label = re.sub(r'[\x00-\x1f\x7f]+', ' ', str(a['name']))        # nomes gravados antes de serem validados
+        body.append(f'''    # API {a['id']} · {label}
     location ^~ {prefix(a)} {{
         limit_req zone=xdcapi_{u} burst={burst} nodelay;
         limit_req_status 429;

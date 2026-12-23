@@ -582,12 +582,14 @@ def reset(key: str, db: str, data: ResetIn):
     rows = tables(key, db)
 
     def perform(log):
-        root = store.DATA / 'backups'
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = root / f"{re.sub(r'[^\w.-]', '_', db)}-before-reset-{time.strftime('%Y%m%d-%H%M%S')}.sql"
+        from . import backups
         log('A guardar uma cópia completa antes de apagar os dados…')
-        path.write_text(dump_database(t), encoding='utf-8')
-        path.chmod(0o600)
+        if backups.NAME.fullmatch(db):         # a cópia que a página de Backups sabe repor por cima da base esvaziada
+            path = backups.dump('PostgreSQL' if t.pg else 'MariaDB/MySQL', db, t.container, t.user, prefix=f'{db}-before-reset', log=lambda m: None)
+        else:
+            path = backups.root() / f"{re.sub(r'[^\w.-]', '_', db)}-before-reset-{time.strftime('%Y%m%d-%H%M%S')}.sql"
+            path.write_text(dump_database(t), encoding='utf-8')
+            path.chmod(0o600)
         log(f'Backup {path.name} criado ({path.stat().st_size / 1048576:.1f} MB). Podes descarregá-lo em Bases de dados → Backups.')
         statements = reset_statements(t, rows)
         if not statements:

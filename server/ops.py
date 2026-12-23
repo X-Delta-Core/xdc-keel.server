@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -429,21 +430,77 @@ def _fingerprint(blob_b64):
         return ''
 
 
-def _auth_file(user):
+CANNOT_SEE = 'O painel não consegue ler as chaves SSH neste servidor. Vê-as por SSH, em ~/.ssh/authorized_keys.'
+READ_KEYS = '''mark=$1; shift
+while [ $# -gt 1 ]; do printf '%s %s\\n' "$mark" "$1"; f="$2/.ssh/authorized_keys"; [ -f "$f" ] && head -c 400000 -- "$f"; echo; shift 2; done; printf '%s\\n' "$mark"'''
+WRITE_KEYS = '''set -e; umask 077; mkdir -p -- "$1/.ssh"; chmod 700 -- "$1/.ssh"; t=$(mktemp "$1/.ssh/.keys.XXXXXX"); trap 'rm -f -- "$t"' EXIT
+cat > "$t"; chmod 600 -- "$t"; mv -fT -- "$t" "$1/.ssh/authorized_keys"'''
+
+
+def homes_hidden(mountinfo=None):
+    """O serviço do painel corre com ProtectHome: /home e /root parecem vazios, sem dar erro. Ler dali «0 chaves» era falso."""
+    text = system._read('/proc/self/mountinfo') if mountinfo is None else mountinfo
+    fields = [line.split() for line in text.splitlines()]
+    return any(len(f) > 4 and f[4] in ('/home', '/root') and 'inaccessible' in f[3] for f in fields)
+
+
+def outside(args):
+    """O mesmo comando, mas fora do isolamento do painel quando ele esconde as pastas pessoais."""
+    return ['systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--', *args] if homes_hidden() else list(args)
+
+
+def _key_files(users):
+    """{utilizador: texto do authorized_keys}, tudo numa leitura. O valor é None quando não se conseguiu ver (nunca «sem chaves»)."""
     import pwd
-    home = Path(pwd.getpwnam(user).pw_dir)
-    return home / '.ssh' / 'authorized_keys'
+    homes = {}
+    for user in users:
+        try:
+            homes[user] = pwd.getpwnam(user).pw_dir
+        except KeyError:
+            continue
+    if not homes:
+        return {}
+    mark = 'xdc-' + secrets.token_hex(16)
+    try:
+        result = subprocess.run(outside(['sh', '-c', READ_KEYS, 'sh', mark, *[x for pair in homes.items() for x in pair]]), capture_output=True, timeout=20)
+        text = result.stdout.decode(errors='replace')
+    except (OSError, subprocess.SubprocessError):
+        text = ''
+    if not text.rstrip().endswith(mark):          # a leitura não chegou ao fim
+        return dict.fromkeys(homes)
+    found, current = {}, None
+    for line in text.splitlines():
+        if line.startswith(mark):
+            current = line[len(mark):].strip()
+            found.setdefault(current, [])
+        elif current:
+            found[current].append(line)
+    return {user: '\n'.join(found.get(user, [])).strip() for user in homes}
+
+
+def _parse_keys(text):
+    if text is None:
+        return None
+    keys = []
+    for line in text.splitlines():
+        m = KEY.match(line.strip())
+        if m:
+            keys.append({'type': m[1], 'fp': _fingerprint(m[2]), 'comment': m[3] or '', 'line': line.strip()})
+    return keys
 
 
 def _read_keys(user):
-    path = _auth_file(user)
-    keys = []
-    if path.exists():
-        for line in path.read_text(errors='replace').splitlines():
-            m = KEY.match(line.strip())
-            if m:
-                keys.append({'type': m[1], 'fp': _fingerprint(m[2]), 'comment': m[3] or '', 'line': line.strip()})
-    return keys
+    """As chaves de um utilizador, ou None se não se conseguem ver."""
+    return _parse_keys(_key_files([user]).get(user))
+
+
+def _write_keys(user, lines):
+    """Grava como o próprio utilizador: escrever como root dentro da pasta dele seguia uma ligação que ele lá tivesse posto."""
+    import pwd
+    text = '\n'.join(lines) + ('\n' if lines else '')
+    result = subprocess.run(outside(['runuser', '-u', user, '--', 'sh', '-c', WRITE_KEYS, 'sh', pwd.getpwnam(user).pw_dir]), input=text.encode(), capture_output=True, timeout=20)
+    if result.returncode:
+        raise HTTPException(500, 'Não consegui gravar as chaves SSH: ' + (result.stderr or result.stdout).decode(errors='replace')[-600:])
 
 
 def _sshd_state():
@@ -466,26 +523,22 @@ def access_get():
         return {'supported': False, 'users': [], 'sshd': {}}
     import pwd
     sudo = _sudoers()
-    users = []
-    for name in _login_users(include_system=True):
+    users, names = [], _login_users(include_system=True)
+    files = _key_files(names) if _linux_root() else {}
+    for name in names:
         try:
             p = pwd.getpwnam(name)
-            keys = _read_keys(name) if _linux_root() else []
         except KeyError:
             continue
-        users.append({'name': name, 'uid': p.pw_uid, 'home': p.pw_dir, 'shell': p.pw_shell, 'sudo': name == 'root' or name in sudo, 'keys': [{k: v for k, v in key.items() if k != 'line'} for key in keys]})
-    return {'supported': True, 'privileged': _linux_root(), 'users': users, 'sshd': _sshd_state()}
+        keys = _parse_keys(files.get(name))
+        users.append({'name': name, 'uid': p.pw_uid, 'home': p.pw_dir, 'shell': p.pw_shell, 'sudo': name == 'root' or name in sudo,
+                      'keys': None if keys is None else [{k: v for k, v in key.items() if k != 'line'} for key in keys]})
+    return {'supported': True, 'keys_visible': all(u['keys'] is not None for u in users), 'privileged': _linux_root(), 'users': users, 'sshd': _sshd_state()}
 
 
 class KeyIn(BaseModel):
     user: str = Field(pattern=r'^[a-z_][a-z0-9_-]{0,31}$')
     key: str = Field(max_length=4000)
-
-
-def _chown(path, user):
-    import pwd
-    p = pwd.getpwnam(user)
-    os.chown(path, p.pw_uid, p.pw_gid)
 
 
 def _add_key(user, key):
@@ -494,15 +547,14 @@ def _add_key(user, key):
         raise HTTPException(400, 'Chave inválida. Cola a linha inteira do ficheiro .pub (começa por ssh-ed25519 ou ssh-rsa).')
     if user not in _login_users(include_system=True):
         raise HTTPException(400, 'Esse utilizador não tem shell de login.')
-    path = _auth_file(user)
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    existing = path.read_text(errors='replace').splitlines() if path.exists() else []
+    text = _key_files([user]).get(user)
+    if text is None:         # gravar sem ver o que lá está apagava as chaves que já dão acesso
+        raise HTTPException(409, CANNOT_SEE)
+    existing = text.splitlines()
     fp = _fingerprint(KEY.match(key)[2])
     if any(_fingerprint((KEY.match(l.strip()) or [None, None, ''])[2] or '') == fp for l in existing):
         raise HTTPException(409, 'Essa chave já está autorizada.')
-    path.write_text('\n'.join([l for l in existing if l.strip()] + [key]) + '\n')
-    path.chmod(0o600)
-    _chown(path.parent, user); _chown(path, user)
+    _write_keys(user, [l for l in existing if l.strip()] + [key])
     return fp
 
 
@@ -519,14 +571,17 @@ def access_remove_key(user: str, fp: str):
     system.require_linux()
     if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', user) or not re.fullmatch(r'SHA256:[A-Za-z0-9+/]{43}', fp):
         raise HTTPException(400, 'Pedido inválido.')
-    keys = _read_keys(user)
+    files = _key_files({user, *_login_users(include_system=True)})
+    if user in files and files[user] is None:
+        raise HTTPException(409, CANNOT_SEE)
+    keys = _parse_keys(files.get(user, ''))
     keep = [k for k in keys if k['fp'] != fp]
     if len(keep) == len(keys):
         raise HTTPException(404, 'Chave não encontrada.')
-    if not _sshd_state()['password_auth'] and not any(_read_keys(u) for u in _login_users(include_system=True) if u != user) and not keep:
+    if not _sshd_state()['password_auth'] and not any(_parse_keys(text) for u, text in files.items() if u != user) and not keep:
         raise HTTPException(400, 'Recusado: é a última chave com acesso e o SSH já não aceita palavra-passe. Ficavas sem acesso ao servidor.')
-    path = _auth_file(user)
-    path.write_text('\n'.join(k['line'] for k in keep) + ('\n' if keep else ''))
+    gone = {k['line'] for k in keys if k['fp'] == fp}        # o resto do ficheiro (comentários, chaves com opções) fica como estava
+    _write_keys(user, [l for l in files[user].splitlines() if l.strip() and l.strip() not in gone])
     store.audit('ssh.key.remove', f'{user} {fp}')
     return {'ok': True}
 
@@ -545,7 +600,7 @@ def access_create_user(data: UserIn):
         raise HTTPException(409, 'Já existe um utilizador com esse nome.')
     if not KEY.match(data.key.strip()):
         raise HTTPException(400, 'Cola a chave pública SSH do utilizador: a conta fica sem palavra-passe e só entra com chave.')
-    system.run(['useradd', '--create-home', '--shell', '/bin/bash', data.name])
+    system.run(outside(['useradd', '--create-home', '--shell', '/bin/bash', data.name]))
     system.run(['passwd', '-l', data.name], check=False)
     if data.sudo:
         group = 'sudo' if any(g.gr_name == 'sudo' for g in __import__('grp').getgrall()) else 'wheel'
@@ -567,7 +622,10 @@ def access_sshd(data: SshdIn):
     """Endurece o SSH num ficheiro próprio (nunca mexe no sshd_config). Recusa se ninguém tiver chave com sudo."""
     system.require_linux()
     sudo = _sudoers() | {'root'}
-    if not data.password_auth and not any(_read_keys(u) for u in sudo if u in _login_users(include_system=True)):
+    files = {} if data.password_auth else _key_files([u for u in sudo if u in _login_users(include_system=True)])
+    if files and all(text is None for text in files.values()):
+        raise HTTPException(409, CANNOT_SEE)
+    if not data.password_auth and not any(_parse_keys(text) for text in files.values()):
         raise HTTPException(400, 'Recusado: nenhum administrador (root ou sudo) tem uma chave SSH. Adiciona uma chave primeiro, senão ficavas sem acesso.')
     previous = SSHD_DROPIN.read_text() if SSHD_DROPIN.exists() else None
     SSHD_DROPIN.parent.mkdir(exist_ok=True)
@@ -658,25 +716,28 @@ def tick(now=None):
         s['last'], s['latency'], s['detail'] = now, ms, detail
         s['history'] = (s['history'] + [[int(now), 1 if ok else 0, ms]])[-120:]
         s['fails'] = 0 if ok else s['fails'] + 1
-        was = s['up']
+        was, down_since = s['up'], s['since']
         if ok and was is not True:
             s['up'], s['since'] = True, now
             if was is False:
-                _notify(f"🟢 {m['name']} voltou", f"{m['name']} ({m['target']}) está novamente disponível.")
+                _notify(f"🟢 {m['name']} voltou", f"{m['name']} ({m['target']}) está novamente disponível.", m, True, detail, now - (down_since or now))
         elif not ok and s['fails'] >= 2 and was is not False:
             s['up'], s['since'] = False, now
-            _notify(f"🔴 {m['name']} está em baixo", f"{m['name']} ({m['target']}) não responde: {detail}")
+            _notify(f"🔴 {m['name']} está em baixo", f"{m['name']} ({m['target']}) não responde: {detail}", m, False, detail)
         changed = True
     if changed:
         store.set_setting('ops:uptime_state', state)
 
 
-def _notify(subject, body):
+def _notify(subject, body, m, up, detail='', down=0):
     try:
-        from . import alerts
+        from . import alerts, notify
         cfg = alerts.config()
         if cfg.get('enabled'):
-            alerts.dispatch(subject, body, cfg)
+            e = notify.event('uptime.up' if up else 'uptime.down', f"{m['name']} {'voltou' if up else 'está em baixo'}", level='success' if up else 'danger', project=m['name'],
+                             fields=[('Endereço', m['target']), ('Esteve em baixo', notify.duration(down) if up and down else ''), ('Resposta', '' if up else detail)],
+                             links=[('Abrir', m['target'])])
+            alerts.dispatch(subject, body, cfg, 'warning' if up else 'danger', event=e)
     except Exception:
         pass
     store.audit('uptime.alert', subject)

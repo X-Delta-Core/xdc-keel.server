@@ -372,9 +372,9 @@ def through_nginx(data, domain, containers):
     if data.target == 'redirect':
         config.update(target='redirect', redirect=data.url)
     elif data.target == 'folder':
-        from .apis import inside_roots
+        from .apis import usable_folder
         try:
-            config.update(target='folder', path=str(inside_roots(data.path)))
+            config.update(target='folder', path=str(usable_folder(data.path)))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
     else:

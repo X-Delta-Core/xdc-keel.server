@@ -118,21 +118,84 @@ def stack_path(name):
     return STACKS / name
 
 
-def lint(config: dict):
-    """Examina o resultado de `docker compose config --format json`. Devolve (erros, avisos)."""
+# Lista fechada: uma opção que não está aqui é recusada. O Compose ganha opções novas a cada versão, e com uma lista do que é proibido
+# bastava uma por conhecer (devices, post_start, provider…) para um repositório chegar a root no servidor.
+SERVICE_KEYS = {
+    'annotations', 'attach', 'blkio_config', 'build', 'cap_add', 'cap_drop', 'command', 'configs', 'container_name', 'cpu_count', 'cpu_percent',
+    'cpu_period', 'cpu_quota', 'cpu_shares', 'cpus', 'cpuset', 'depends_on', 'deploy', 'develop', 'dns', 'dns_opt', 'dns_search', 'domainname',
+    'entrypoint', 'env_file', 'environment', 'expose', 'extra_hosts', 'group_add', 'healthcheck', 'hostname', 'image', 'init', 'ipc', 'isolation',
+    'labels', 'links', 'logging', 'mac_address', 'mem_limit', 'mem_reservation', 'mem_swappiness', 'memswap_limit', 'network_mode', 'networks',
+    'oom_kill_disable', 'oom_score_adj', 'pid', 'pids_limit', 'platform', 'ports', 'privileged', 'profiles', 'pull_policy', 'read_only', 'restart',
+    'runtime', 'scale', 'secrets', 'security_opt', 'shm_size', 'stdin_open', 'stop_grace_period', 'stop_signal', 'storage_opt', 'sysctls', 'tmpfs',
+    'tty', 'ulimits', 'user', 'userns_mode', 'uts', 'volumes', 'working_dir',
+}
+SAFE_CAPS = {'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP', 'SETFCAP', 'NET_BIND_SERVICE', 'SYS_CHROOT', 'AUDIT_WRITE', 'IPC_LOCK', 'SYS_NICE'}
+SAFE_SECURITY = {'no-new-privileges', 'no-new-privileges:true', 'no-new-privileges=true'}
+
+
+def _outside(path, base):
+    """O caminho sai da pasta do projeto? (endereços https:// e git de contextos de build não são caminhos)"""
+    text = str(path or '')
+    if not text or base is None or re.match(r'(https?|git|ssh|docker-image|oci-layout|target|service)://|git@', text):
+        return False
+    return not (Path(base) / text).resolve().is_relative_to(Path(base).resolve())
+
+
+def _lint_build(sname, build, base):
+    build = {'context': build} if isinstance(build, str) else build or {}
+    errors = []
+    if build.get('privileged') or build.get('entitlements') or build.get('ssh') or build.get('network') not in (None, '', 'default', 'none'):
+        errors.append(f'{sname}: o build não pode pedir privilégios, chaves SSH nem a rede do servidor.')
+    contexts = build.get('additional_contexts') or {}
+    contexts = list(contexts.values()) if isinstance(contexts, dict) else [str(c).split('=', 1)[-1] for c in contexts]
+    if any(_outside(p, base) for p in [build.get('context'), *contexts]) or (
+            build.get('dockerfile') and base and _outside(Path(str(build.get('context') or '.')) / str(build['dockerfile']), base)
+            and not re.match(r'(https?|git|ssh)://|git@', str(build.get('context') or ''))):
+        errors.append(f'{sname}: o build usa uma pasta fora do projeto.')
+    return errors
+
+
+def lint(config: dict, base=None):
+    """Examina o resultado de `docker compose config --format json`. Devolve (erros, avisos). `base`: a pasta do projeto, de onde os
+    ficheiros e os contextos de build não podem sair."""
     errors, warnings = [], []
+    if config.get('models'):
+        errors.append('A secção «models» não é permitida.')
+    for kind in ('secrets', 'configs'):
+        for name, item in (config.get(kind) or {}).items():
+            if (item or {}).get('file') and (_bad_mount(str(item['file'])) or _outside(item['file'], base)):
+                errors.append(f'{kind} «{name}»: o ficheiro fica fora do projeto.')
+    for name, item in (config.get('volumes') or {}).items():
+        if (item or {}).get('driver_opts') or (item or {}).get('driver') not in (None, '', 'local'):
+            errors.append(f'Volume «{name}»: opções de montagem não são permitidas (usa um volume normal).')
+    for name, item in (config.get('networks') or {}).items():
+        if (item or {}).get('driver') not in (None, '', 'bridge') or (item or {}).get('name') == 'host' or (item or {}).get('driver_opts'):
+            errors.append(f'Rede «{name}»: só redes bridge normais.')
     for sname, svc in (config.get('services') or {}).items():
+        unknown = sorted(k for k, v in svc.items() if k not in SERVICE_KEYS and not k.startswith('x-') and v not in (None, [], {}, '', False))
+        if unknown:
+            errors.append(f"{sname}: opções não permitidas: {', '.join(unknown)}.")
         if svc.get('privileged'):
             errors.append(f'{sname}: modo privilegiado não é permitido.')
-        if svc.get('network_mode') == 'host' or svc.get('pid') == 'host' or svc.get('ipc') == 'host':
-            errors.append(f'{sname}: rede, PID ou IPC do host não são permitidos.')
+        shared = [str(svc.get(k) or '') for k in ('network_mode', 'pid', 'ipc', 'uts', 'userns_mode')]
+        if any(v == 'host' or v.startswith('container:') for v in shared):
+            errors.append(f'{sname}: rede, PID ou IPC do host (ou de outro container) não são permitidos.')
         for cap in svc.get('cap_add') or []:
-            if str(cap).upper() in {'ALL', 'SYS_ADMIN', 'NET_ADMIN', 'SYS_PTRACE', 'SYS_MODULE'}:
+            if str(cap).upper().removeprefix('CAP_') not in SAFE_CAPS:
                 errors.append(f'{sname}: capacidade {cap} não é permitida.')
+        for option in svc.get('security_opt') or []:
+            if str(option).replace(' ', '') not in SAFE_SECURITY:
+                errors.append(f'{sname}: security_opt {option} não é permitido.')
+        if svc.get('runtime') not in (None, '', 'runc'):
+            errors.append(f"{sname}: runtime {svc['runtime']} não é permitido.")
+        if svc.get('build'):
+            errors += _lint_build(sname, svc['build'], base)
         for vol in svc.get('volumes') or []:
             source = vol.get('source', '') if isinstance(vol, dict) else str(vol).split(':')[0]
             is_bind = vol.get('type') == 'bind' if isinstance(vol, dict) else source.startswith('/')
-            if is_bind and _bad_mount(source):
+            # uma pasta do repositório pode ser uma ligação para /etc: conta o sítio para onde ela aponta
+            real = str(Path(source).resolve()) if is_bind and base is not None and os.name == 'posix' else source
+            if is_bind and (_bad_mount(source) or _bad_mount(real)):
                 errors.append(f'{sname}: montagem {source} não é permitida.')
         for p in svc.get('ports') or []:
             host_ip = p.get('host_ip') if isinstance(p, dict) else None
@@ -142,13 +205,19 @@ def lint(config: dict):
     return errors, warnings
 
 
+def _clean():
+    """Ambiente limpo: com o do painel, `${XDC_SECRET_KEY}` numa stack mostrava a chave que cifra os segredos."""
+    from .deploy import clean_env
+    return clean_env({k: os.environ[k] for k in ('HOME', 'DOCKER_HOST', 'DOCKER_CONFIG') if os.environ.get(k)})
+
+
 def compose(path: Path, *args, timeout=600):
-    return system.run(['docker', 'compose', '-p', path.name, '-f', str(path / 'docker-compose.yml'), *args], timeout=timeout, cwd=str(path))
+    return system.run([*_clean(), 'docker', 'compose', '-p', path.name, '-f', str(path / 'docker-compose.yml'), *args], timeout=timeout, cwd=str(path))
 
 
 def compose_stream(path: Path, log, *args, timeout=1800):
     """`docker compose` com a saída a aparecer no registo enquanto descarrega."""
-    return system.run_stream(['docker', 'compose', '--progress', 'plain', '-p', path.name, '-f', str(path / 'docker-compose.yml'), *args], log, timeout=timeout, cwd=str(path))
+    return system.run_stream([*_clean(), 'docker', 'compose', '--progress', 'plain', '-p', path.name, '-f', str(path / 'docker-compose.yml'), *args], log, timeout=timeout, cwd=str(path))
 
 
 def parse_config(path: Path):
@@ -195,7 +264,7 @@ def stack_publish(data: StackIn):
         (path / '.env').write_text(data.env)
         (path / '.env').chmod(0o600)
     try:
-        errors, warnings = lint(parse_config(path))
+        errors, warnings = lint(parse_config(path), path)
     except (RuntimeError, ValueError) as exc:
         _restore(path, previous)
         raise HTTPException(400, 'O ficheiro Compose é inválido: ' + str(exc)[-600:])

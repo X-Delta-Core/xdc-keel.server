@@ -318,7 +318,7 @@ if [[ $UI_LANG != pt* ]]; then
     printf '%b\n' "${G}  ║   ✓  ALL SET — DASHBOARD RUNNING                                 ║${N}"
     printf '%b\n' "${G}  ╚══════════════════════════════════════════════════════════════════╝${N}"
     PANEL_VERSION=$(sed -n "s/^VERSION = '\(.*\)'.*/\1/p" "$TARGET/server/app.py" | head -n 1 || true)
-    line "XDC Control${PANEL_VERSION:+ v$PANEL_VERSION}${COMMIT:+ (${COMMIT:0:7})} is running on this server."
+    line "XDC Keel${PANEL_VERSION:+ v$PANEL_VERSION}${COMMIT:+ (${COMMIT:0:7})} is running on this server."
     echo
     line "${W}How to open the dashboard${N} ${D}(port forwarding — the panel only opens through an SSH tunnel)${N}"
     echo
@@ -350,7 +350,7 @@ printf '%b\n' "${G}  ╔══════════════════�
 printf '%b\n' "${G}  ║   ✓  TUDO PRONTO — DASHBOARD ATIVO                               ║${N}"
 printf '%b\n' "${G}  ╚══════════════════════════════════════════════════════════════════╝${N}"
 PANEL_VERSION=$(sed -n "s/^VERSION = '\(.*\)'.*/\1/p" "$TARGET/server/app.py" | head -n 1 || true)
-line "XDC Control${PANEL_VERSION:+ v$PANEL_VERSION}${COMMIT:+ (${COMMIT:0:7})} está a funcionar neste servidor."
+line "XDC Keel${PANEL_VERSION:+ v$PANEL_VERSION}${COMMIT:+ (${COMMIT:0:7})} está a funcionar neste servidor."
 echo
 line "${W}Como abrir o dashboard${N} ${D}(Port Forwarding — o painel só abre por túnel SSH)${N}"
 echo

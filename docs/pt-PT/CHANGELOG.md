@@ -17,7 +17,8 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 
 | Versão | Data | Destaque |
 |---|---|---|
-| [Por lançar](#unreleased) | — | Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil |
+| [0.9.4](#v0-9-4) | 2026-12-23 | Paredes mais fortes entre um site e o servidor, um «Voltar atrás» que se confirma e números que dizem a verdade |
+| [0.9.3](#unreleased) | 2026-12-12 | Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil |
 | [0.9.1](#v0-9-1) | 2026-12-06 | Visitas de todos os sites, videochamadas que funcionam em qualquer rede e cada estado do site com as suas palavras |
 | [0.9.0](#v0-9-0) | 2026-12-06 | Ver o estado e agir sem procurar |
 | [0.8.18](#v0-8-18) | 2026-12-06 | Páginas offline e «Em preparação» que se atualizam sozinhas, o novo logótipo DELTA CORE e um explorador de bases de dados melhor |
@@ -47,8 +48,56 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 
 </details>
 
+<a name="v0-9-4"></a>
+
+## 0.9.4 · 2026-12-23
+
+**Segurança**
+- **Um site já não consegue influenciar o servidor através da sua própria pasta.** O painel deixa de seguir ligações quando muda donos, permissões ou ficheiros lá dentro (`server/safefs.py`). Os nomes que vêm de um repositório são verificados antes de chegarem ao systemd ou ao Nginx.
+- **Os ficheiros Docker Compose são lidos contra uma lista fechada.** Uma opção que o painel não conhece é recusada, tal como builds, segredos e montagens fora do projeto. O Compose já não vê o ambiente do próprio painel.
+- **A tua palavra-passe (e o código 2FA) volta a ser pedida** para criar um administrador, promover alguém, mudar uma palavra-passe ou repor o 2FA. Uma sessão esquecida aberta já não chega.
+- **As entradas falhadas ficam registadas** na Auditoria, e várias na mesma hora geram um alerta.
+- **Cada projeto Node.js, Python e .NET tem um limite de memória e de processador.** Automático por omissão, editável na página do projeto. Se o projeto não arrancar com um limite novo, volta o anterior. Cada projeto recebe os limites na próxima publicação ou reinício.
+- **Os ficheiros `.env` e as chaves privadas são só para administradores**, também no gestor de ficheiros. A pasta do painel já não se pode publicar nem gerir como projeto.
+
+**Publicações e cópias**
+- **«Voltar atrás» só termina quando a versão anterior responde.** Também repõe a forma como essa versão arrancava. Se não responder, fica a atual. A publicação automática já não o desfaz: espera por um commit mais novo.
+- **Um push durante uma publicação já não se perde**, e um commit que a fila recusou volta a ser tentado.
+- **A limpeza nunca apaga a última versão boa**, e um build falhado não deixa nada no disco.
+- **Uma cópia parcial conta como falhada** e gera alerta. As cópias manuais e a que se faz antes de esvaziar uma base já se repõem por cima de uma base com tabelas.
+
+**Números honestos**
+- As visitas contam pessoas a abrir páginas. Pedidos a APIs, aplicações e os testes do próprio painel ficam de fora, desta versão em diante. Um site desligado de propósito já não mostra erros do servidor.
+- «Com HTTPS» e «Subdomínios» incluem os projetos atrás do Cloudflare Tunnel. Há uma só contagem de portas abertas: as que a firewall deixa mesmo passar.
+- «Em dia» passa a contar o painel e o sistema operativo. O que o painel não consegue ler diz isso, em vez de parecer bem. Inclui as chaves SSH, que agora se leem corretamente com o isolamento do systemd.
+
+**Interface**
+- «Servidor pronto» separa os passos obrigatórios dos recomendados. Os alertas configurados mas desligados mostram um aviso e um botão para os ligar.
+- Os cartões dos projetos mostram o endereço inteiro, com as ações por baixo. O menu lateral não repete ícones e pode ficar aberto com nomes (*Definições → Aparência*).
+- Corrigido: «Novo utilizador» em *Definições → Utilizadores* abria o formulário das contas Linux, por isso não se criavam ali contas do painel.
+- No telemóvel, os interruptores mantêm a forma e a pesquisa é um botão ao lado das outras ações.
+- A lista de operações carrega sem os registos completos, que vêm quando se abre uma.
+- Todas as páginas foram verificadas em claro e escuro, no computador e à largura de um telemóvel: contraste, tamanho do texto e áreas de toque. O aviso de versão nova ficou mais curto no telemóvel e já não usa um nome que os bloqueadores de anúncios escondem.
+
+- Um só desenho para todos os controlos: listas, caixas, interruptores, datas, ficheiros, barras e cartões de escolha são iguais em todas as páginas e diálogos. Os do navegador desapareceram.
+
+**Ligações**
+- **Cabo, Wi-Fi, pen 4G/5G e telemóvel numa só página** (*Rede → Ligações e failover*), pela ordem que escolheres. Quando a que está em uso perde a internet, o servidor passa à seguinte e volta quando ela recuperar.
+- **As pens 4G/5G que precisam de APN passam a configurar-se no painel**: operadora, PIN, tipo de rede e roaming (`server/modem.py`). Uma verificação passo a passo diz onde parou, e a última tentativa do PIN nunca é usada, para o SIM não bloquear.
+- **As tuas regras**: troca rápida, equilibrada ou calma, um papel para cada ligação (pela ordem, último caso, fora das trocas), uma escolha manual com hora de fim, e um teste de falha que não desliga nada.
+- **Um limite mensal de dados móveis**, com avisos aos 80% e no fim, e a opção de deixar de os usar. As reservas em dados móveis são testadas poucas vezes, por isso quase não gastam.
+- Corrigido: um cabo que o NetworkManager não gere passa a contar nas trocas, o IPv6 segue a mesma ordem, e a página de entrada de um Wi-Fi já não conta como internet. O servidor só muda para uma ligação que respondeu.
+
+**Webhooks**
+- **Discord, Slack, Microsoft Teams, ntfy, Gotify ou qualquer serviço que receba JSON**, até 12 ao mesmo tempo. Cada um escolhe o que recebe entre 15 acontecimentos: publicações, sites que caem e recuperam, atualizações do painel, operações com erro, saúde do servidor, certificados, cópias e tentativas de entrada.
+- **As mensagens do Discord usam o novo formato por componentes**, com uma cor por estado, o projeto, o commit e a duração, e ligações. Não é preciso criar uma aplicação no Discord, só o endereço do webhook do canal.
+- **O que falha volta a ser tentado.** Os avisos esperam numa fila em disco, respeitam o limite de cada serviço e sobrevivem a um reinício. *Últimos envios* mostra o resultado de cada um, e o motivo quando falha.
+- Juntar um webhook passa a ligar os avisos. Antes, podia estar configurado e testado com o interruptor geral desligado, e nada era enviado. As publicações e as atualizações do painel nunca eram enviadas.
+
 <a name="unreleased"></a>
-<img src="../assets/v1/cl-unreleased-pt.svg" width="100%" alt="Por lançar — Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil"/>
+<img src="../assets/v1/cl-unreleased-pt.svg" width="100%" alt="Nome novo no repositório e nos cabeçalhos do código, e emparelhamento com a app Vigil"/>
+
+## 0.9.3 · 2026-12-12
 
 **De volta: a assinatura «Engineering by X Delta Core»**, pequena e discreta, nas páginas «Offline», «Em preparação» e «Acesso negado», no ecrã de início de sessão e no rodapé do painel. É o mesmo componente dos outros sites X Delta Core (`web/brand/xdc-signature.js`).
 

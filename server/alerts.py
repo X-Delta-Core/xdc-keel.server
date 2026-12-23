@@ -1,46 +1,58 @@
 # XDC Keel - (c) 2026 X Delta Core - XDC-SIG:6f418a2ab561ce09 - XDC Source-Available License 1.0: free to use, no modification, no resale - github.com/X-Delta-Core/xdc-keel.server
-"""Alertas por email (SMTP), Telegram e webhook (genérico com assinatura HMAC, Discord, Slack, Microsoft Teams, ntfy, Gotify).
+"""Alertas por email (SMTP) e Telegram, e o interruptor geral de todos os avisos. Os webhooks (Discord, Slack, Teams…) estão em `notify.py`.
 
 Um ciclo em segundo plano avalia a lista de notificações do servidor (CPU, disco, certificados, serviços falhados,
 operações falhadas, reinício pendente…) e envia só o que é novo: cada alerta tem um intervalo mínimo entre repetições
-(por omissão 6 h). As palavras-passe SMTP, o token do bot, o endereço do webhook (os do Discord/Slack levam o token no
-próprio URL) e o segredo da assinatura ficam cifrados em repouso e nunca voltam ao navegador."""
-import hashlib
-import hmac
-import json
+(por omissão 6 h). As palavras-passe SMTP e o token do bot ficam cifrados em repouso e nunca voltam ao navegador."""
 import smtplib
 import ssl
 import time
-from urllib.parse import urlsplit
 from email.message import EmailMessage
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import store
+from . import notify, store
 
 router = APIRouter(prefix='/api')
 DEFAULT = {'enabled': False, 'levels': ['warning', 'danger'], 'cooldown_hours': 6,
            'email': {'enabled': False, 'host': '', 'port': 587, 'security': 'starttls', 'username': '', 'sender': '', 'to': ''},
            'telegram': {'enabled': False, 'chat_id': ''},
            'webhook': {'enabled': False, 'kind': 'generic', 'host': ''}}
-WEBHOOK_KINDS = ('generic', 'discord', 'slack', 'teams', 'ntfy', 'gotify')
 CHANNELS = ('email', 'telegram', 'webhook')
 
 
 def config():
     saved = store.setting('alerts:config', {}) or {}
-    return {**DEFAULT, **saved, **{c: {**DEFAULT[c], **saved.get(c, {})} for c in CHANNELS}}
+    cfg = {**DEFAULT, **saved, **{c: {**DEFAULT[c], **saved.get(c, {})} for c in ('email', 'telegram')}}
+    found = notify.hooks()                   # «webhook» é o resumo de todos: ligado se algum estiver
+    first = next((h for h in found if h['enabled']), found[0] if found else DEFAULT['webhook'])
+    cfg['webhook'] = {'enabled': any(h['enabled'] for h in found), 'kind': first['kind'], 'host': first['host']}
+    return cfg
 
 
 def any_channel(cfg):
     return any(cfg[c]['enabled'] for c in CHANNELS)
 
 
+def configured(cfg):
+    """Canais com tudo o que precisam para enviar, estejam ligados ou não."""
+    ready = {'email': cfg['email']['host'] and cfg['email']['sender'] and cfg['email']['to'],
+             'telegram': cfg['telegram']['chat_id'] and store.setting('alerts:telegram_token'),
+             'webhook': notify.hooks()}
+    return [c for c in CHANNELS if ready[c]]
+
+
+def idle(cfg):
+    """Canais prontos que não avisam ninguém, porque os alertas (ou todos os canais) estão desligados."""
+    return [] if cfg['enabled'] and any_channel(cfg) else configured(cfg)
+
+
 def public_config():
-    return {**config(), 'smtp_password_set': bool(store.setting('alerts:smtp_password')), 'telegram_token_set': bool(store.setting('alerts:telegram_token')),
-            'webhook_url_set': bool(store.setting('alerts:webhook_url')), 'webhook_secret_set': bool(store.setting('alerts:webhook_secret'))}
+    cfg = config()
+    return {**cfg, 'idle': idle(cfg), 'smtp_password_set': bool(store.setting('alerts:smtp_password')), 'telegram_token_set': bool(store.setting('alerts:telegram_token')),
+            'hooks': notify.public_hooks(), 'events': [{'id': i, 'group': g, 'label': n, 'help': h} for i, g, n, h in notify.EVENTS]}
 
 
 class EmailIn(BaseModel):
@@ -60,20 +72,12 @@ class TelegramIn(BaseModel):
     token: str | None = Field(None, max_length=200)
 
 
-class WebhookIn(BaseModel):
-    enabled: bool = False
-    kind: str = Field('generic', pattern='^(generic|discord|slack|teams|ntfy|gotify)$')
-    url: str | None = Field(None, max_length=1000)          # vazio: mantém o guardado
-    secret: str | None = Field(None, max_length=300)       # genérico: chave HMAC; Gotify: token da aplicação; ntfy: token de acesso
-
-
 class AlertsIn(BaseModel):
     enabled: bool = False
     levels: list[str] = ['warning', 'danger']
     cooldown_hours: int = Field(6, ge=1, le=168)
     email: EmailIn = EmailIn()
     telegram: TelegramIn = TelegramIn()
-    webhook: WebhookIn = WebhookIn()
 
 
 def _brand():
@@ -120,86 +124,29 @@ def send_telegram(text, cfg=None):
         raise ValueError('O Telegram recusou a mensagem: ' + (r.json().get('description', f'HTTP {r.status_code}') if r.headers.get('content-type', '').startswith('application/json') else f'HTTP {r.status_code}'))
 
 
-def check_webhook_url(url):
-    """Só HTTPS (ntfy e Gotify próprios podem estar na rede local em HTTP). Nada de credenciais no URL do utilizador."""
-    parts = urlsplit(url or '')
-    if parts.scheme not in ('https', 'http') or not parts.hostname or parts.username or parts.password:
-        raise ValueError('Indica um endereço https:// válido para o webhook.')
-    return url
-
-
-def webhook_request(kind, url, subject, body, level='warning', secret=''):
-    """(url, cabeçalhos, corpo em bytes) para cada serviço. Puro: testável sem rede."""
-    text = f'{subject}\n\n{body}'
-    if kind == 'discord':
-        payload = {'content': text[:1990], 'allowed_mentions': {'parse': []}}
-    elif kind == 'slack':
-        payload = {'text': text[:3900]}
-    elif kind == 'teams':
-        payload = {'text': text[:20000].replace('\n', '\n\n')}
-    elif kind == 'ntfy':
-        headers = {'Title': subject.encode('utf-8', 'ignore').decode('latin-1', 'ignore')[:200], 'Priority': '5' if level == 'danger' else '4', 'Tags': 'warning'}
-        if secret:
-            headers['Authorization'] = f'Bearer {secret}'
-        return url, headers, body[:4000].encode()
-    elif kind == 'gotify':
-        payload = {'title': subject[:200], 'message': body[:8000], 'priority': 8 if level == 'danger' else 5}
-        return url.rstrip('/') + ('' if url.rstrip('/').endswith('/message') else '/message'), {'Content-Type': 'application/json', 'X-Gotify-Key': secret}, json.dumps(payload).encode()
-    else:
-        payload = {'event': 'alert', 'subject': subject, 'body': body, 'level': level, 'time': int(time.time()), 'source': _brand()}
-    data = json.dumps(payload, ensure_ascii=False).encode()
-    headers = {'Content-Type': 'application/json'}
-    if kind == 'generic' and secret:
-        # quem recebe confirma que veio deste painel: HMAC-SHA256 do corpo com o segredo partilhado
-        headers['X-XDC-Signature'] = 'sha256=' + hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()
-    return url, headers, data
-
-
-def send_webhook(subject, body, cfg=None, level='warning'):
-    cfg = cfg or config()
-    url = store.setting('alerts:webhook_url', '')
-    if not url:
-        raise ValueError('Indica o endereço do webhook.')
-    kind = cfg['webhook'].get('kind') if cfg['webhook'].get('kind') in WEBHOOK_KINDS else 'generic'
-    target, headers, data = webhook_request(kind, check_webhook_url(url), subject, body, level, store.setting('alerts:webhook_secret', '') or '')
-    try:
-        r = httpx.post(target, content=data, headers=headers, timeout=15, follow_redirects=False)
-    except httpx.HTTPError as exc:
-        raise ValueError('Sem ligação ao webhook: ' + exc.__class__.__name__) from exc
-    if not r.is_success:
-        raise ValueError(f'O webhook respondeu HTTP {r.status_code}.')
-
-
 def maintenance(now=None):
     """0.9.1 · Janela de manutenção ativa ({until, reason, by, started}) ou None. Durante ela não sai nenhum alerta."""
     m = store.setting('alerts:maintenance') or None
     return m if m and m.get('until', 0) > (now or time.time()) else None
 
 
-def dispatch(subject, body, cfg=None, level='warning'):
-    """Envia por todos os canais ativos. Devolve {canal: None|erro}. Numa janela de manutenção não envia nada."""
+def dispatch(subject, body, cfg=None, level='warning', event=None):
+    """Envia por email e Telegram (os que estiverem ligados) e, com `event` (de `notify.event`), põe o mesmo aviso na fila dos webhooks que
+    o querem. Devolve {canal: None|erro}. Numa janela de manutenção não envia nada."""
     cfg = cfg or config()
     results = {}
     if maintenance():
         return {'maintenance': 'Em manutenção: alerta não enviado.'}
-    if cfg['webhook']['enabled']:
-        try:
-            send_webhook(subject, body, cfg, level)
-            results['webhook'] = None
-        except ValueError as exc:
-            results['webhook'] = str(exc)
-    if cfg['email']['enabled']:
-        try:
-            send_email(subject, body, cfg)
-            results['email'] = None
-        except ValueError as exc:
-            results['email'] = str(exc)
-    if cfg['telegram']['enabled']:
-        try:
-            send_telegram(f'{subject}\n\n{body}', cfg)
-            results['telegram'] = None
-        except ValueError as exc:
-            results['telegram'] = str(exc)
+    if event and notify.emit(event):          # primeiro: um servidor de email lento não atrasa o Discord
+        results['webhook'] = None
+    for channel, name, send in (('email', 'Email', lambda: send_email(subject, body, cfg)), ('telegram', 'Telegram', lambda: send_telegram(f'{subject}\n\n{body}', cfg))):
+        if cfg[channel]['enabled']:
+            try:
+                send()
+                results[channel] = None
+            except ValueError as exc:
+                results[channel] = str(exc)
+            notify.record(channel, name, subject, level, results[channel])
     return results
 
 
@@ -216,26 +163,30 @@ def evaluate_once():
         return 0                          # em manutenção: o que continuar por resolver sai quando a janela acabar
     from . import features
     sent = store.setting('alerts:sent', {}) or {}
-    due = pending_alerts(features.notifications(), cfg, sent)
+    items, now = features.notifications(), time.time()
+    queued = notify.from_notices(items, cfg, sent, now)       # cada webhook tem a sua escolha de acontecimentos
+    keep = lambda: store.set_setting('alerts:sent', {k: v for k, v in sent.items() if now - v < 45 * 86400})
+    if queued:
+        keep()
+    due = pending_alerts(items, cfg, sent, now) if cfg['email']['enabled'] or cfg['telegram']['enabled'] else []
     if not due:
-        return 0
+        return queued
     host = __import__('socket').gethostname()
     body = '\n\n'.join(f"[{i['level'].upper()}] {i['title']}\n{i['detail']}" for i in due)
     results = dispatch(f"{_brand()} · {host}: {len(due)} {'alerta' if len(due) == 1 else 'alertas'}", body, cfg,
                        'danger' if any(i['level'] == 'danger' for i in due) else 'warning')
-    now = time.time()
     if any(err is None for err in results.values()):
         sent.update({i['id']: now for i in due})
-        store.set_setting('alerts:sent', {k: v for k, v in sent.items() if now - v < 7 * 86400})
+        keep()
     history = store.setting('alerts:history', []) or []
     history.insert(0, {'time': now, 'count': len(due), 'titles': [i['title'] for i in due][:5], 'results': results})
     store.set_setting('alerts:history', history[:30])
-    return len(due)
+    return len(due) + queued
 
 
 @router.get('/alerts')
 def alerts_get():
-    return {**public_config(), 'history': store.setting('alerts:history', []) or [], 'maintenance': maintenance()}
+    return {**public_config(), 'deliveries': notify.deliveries(), 'maintenance': maintenance()}
 
 
 class MaintenanceIn(BaseModel):
@@ -271,25 +222,48 @@ def alerts_set(data: AlertsIn):
         raise HTTPException(400, 'Segurança SMTP inválida.')
     email = data.email.model_dump(exclude={'password'})
     telegram = data.telegram.model_dump(exclude={'token'})
-    url = (data.webhook.url or '').strip()
-    if url:
-        try:
-            check_webhook_url(url)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc))
-    if data.webhook.enabled and not (url or store.setting('alerts:webhook_url')):
-        raise HTTPException(400, 'Indica o endereço do webhook.')
-    webhook = {'enabled': data.webhook.enabled, 'kind': data.webhook.kind, 'host': urlsplit(url).hostname if url else config()['webhook'].get('host', '')}
-    store.set_setting('alerts:config', {'enabled': data.enabled, 'levels': data.levels, 'cooldown_hours': data.cooldown_hours, 'email': email, 'telegram': telegram, 'webhook': webhook})
+    if notify.hooks():
+        notify.save_hooks(notify.hooks())      # um webhook da versão antiga vive dentro de «alerts:config»: muda de sítio antes de o reescrever
+    store.set_setting('alerts:config', {'enabled': data.enabled, 'levels': data.levels, 'cooldown_hours': data.cooldown_hours, 'email': email, 'telegram': telegram})
     if data.email.password:
         store.set_setting('alerts:smtp_password', data.email.password)
     if data.telegram.token:
         store.set_setting('alerts:telegram_token', data.telegram.token)
-    if url:
-        store.set_setting('alerts:webhook_url', url)
-    if data.webhook.secret is not None and data.webhook.secret.strip():
-        store.set_setting('alerts:webhook_secret', data.webhook.secret.strip())
-    store.audit('alerts.updated', ' '.join(f"{c}={'on' if v['enabled'] else 'off'}" for c, v in (('email', email), ('telegram', telegram), ('webhook', webhook))))
+    store.audit('alerts.updated', ' '.join(f"{c}={'on' if v['enabled'] else 'off'}" for c, v in (('alerts', {'enabled': data.enabled}), ('email', email), ('telegram', telegram))))
+    return alerts_get()
+
+
+@router.post('/alerts/enable')
+def alerts_enable(request: Request):
+    """Liga os alertas com o que já está configurado, sem ter de voltar a preencher o formulário."""
+    from . import accounts
+    cfg = config()
+    ready = configured(cfg)
+    if not ready:
+        raise HTTPException(409, 'Ainda não há nenhum canal configurado. Preenche primeiro o email, o Telegram ou o webhook.')
+    saved = store.setting('alerts:config', {}) or {}
+    saved['enabled'] = True
+    if not any(cfg[c]['enabled'] for c in ready):
+        for c in ready:
+            if c == 'webhook':
+                notify.save_hooks([{**h, 'enabled': True} for h in notify.hooks()])
+            else:
+                saved[c] = {**cfg[c], 'enabled': True}
+    store.set_setting('alerts:config', saved)
+    store.audit('alerts.enabled', ' '.join(ready), actor=(accounts.current_user(request) or {}).get('username') or 'admin')
+    return alerts_get()
+
+
+class SwitchIn(BaseModel):
+    enabled: bool
+
+
+@router.post('/alerts/switch')
+def alerts_switch(data: SwitchIn, request: Request):
+    """O interruptor geral, sozinho: aplica-se logo, sem depender de guardar o resto do formulário."""
+    from . import accounts
+    store.set_setting('alerts:config', {**(store.setting('alerts:config') or {}), 'enabled': data.enabled})
+    store.audit('alerts.' + ('enabled' if data.enabled else 'disabled'), '', actor=(accounts.current_user(request) or {}).get('username') or 'admin')
     return alerts_get()
 
 
@@ -305,8 +279,6 @@ def alerts_test(data: TestIn):
             send_email(f'{_brand()} · teste de alerta', 'Este é um email de teste. Os alertas do servidor chegam a este endereço.', cfg)
         elif data.channel == 'telegram':
             send_telegram(f'{_brand()} · teste de alerta\n\nOs alertas do servidor chegam a este chat.', cfg)
-        elif data.channel == 'webhook':
-            send_webhook(f'{_brand()} · teste de alerta', 'Os alertas do servidor chegam a este canal.', cfg)
         else:
             raise HTTPException(400, 'Canal inválido.')
     except ValueError as exc:

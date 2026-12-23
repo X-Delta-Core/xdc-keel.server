@@ -139,24 +139,34 @@ def upload(path: Path, remote, log=print):
 def run_scheduled(log=print):
     cfg = config()
     targets = [d for d in system.databases() if not cfg['databases'] or f"{d['engine']}:{d['name']}" in cfg['databases']]
-    made = []
+    made, failed = [], []
     for d in targets:
         if not NAME.fullmatch(d.get('name', '')):
+            if d.get('name'):
+                failed.append(f"{d['name']} (nome não suportado)")
+                log(f"Falhou {d['name']}: nome de base de dados não suportado para backup.")
             continue
         try:
             made.append(dump(d['engine'], d['name'], d.get('container'), d.get('user'), log=log))
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
             log(f"Falhou {d['name']}: {exc}")
+            failed.append(d['name'])
+    unsent = []
     if cfg['remote']['kind'] != 'none':
         for path in made:
             try:
                 upload(path, cfg['remote'], log)
-            except (RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                 log(str(exc))
+                unsent.append(path.name)
     apply_retention(cfg['keep'], log)
-    store.set_setting('backup:last', {'time': time.time(), 'count': len(made)})
+    store.set_setting('backup:last', {'time': time.time(), 'count': len(made), 'failed': failed, 'unsent': len(unsent)})
+    # uma cópia a meias não é uma cópia feita: a operação fica «falhada» e gera alerta, com o que se conseguiu já guardado
+    problems = ([f"sem cópia: {', '.join(failed)}"] if failed else []) + ([f'{len(unsent)} cópia(s) não foram para fora do servidor'] if unsent else [])
     if targets and not made:
         raise RuntimeError('Nenhum backup foi criado. Consulta o log da operação.')
+    if problems:
+        raise RuntimeError(f"Backup incompleto ({len(made)} de {len(made) + len(failed)} bases): {'; '.join(problems)}.")
     return len(made)
 
 

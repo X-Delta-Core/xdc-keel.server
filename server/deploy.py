@@ -9,13 +9,14 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import envfile, runtimes, stack, store, system
+from . import envfile, runtimes, safefs, stack, store, system
 
 ROOT = Path(os.environ.get('XDC_SITES', '/srv/xdc/sites'))
 SLUG = re.compile(r'[a-z][a-z0-9-]{1,30}')
 RUNTIMES = {'static', 'node', 'php', 'python', 'docker', 'app'}   # app: vários componentes (ver stack.py)
 PROXIED = {'node', 'python', 'docker'}   # servidos por proxy para 127.0.0.1:<porta>
 SERVICED = {'node', 'python'}            # processo gerido por uma unidade systemd
+LIMITED = SERVICED | {'app'}             # têm processos próprios: aceitam limites de memória e CPU
 START_COMMAND = re.compile(r'[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./:=$@,-]+){0,12}')
 DOMAIN = re.compile(r'(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}')
 
@@ -158,13 +159,13 @@ def as_user(user, args, cwd=None, timeout=600, env=None):
     if env.get('HOME') and 'TMPDIR' not in env:
         # O .NET (NuGet) cria mutex nomeados em $TMPDIR/.dotnet: no /tmp partilhado pertencem ao 1.º utilizador que os criou e os outros
         # recebem «IOException … 'NuGet-Migrations'». Cada utilizador usa a sua pasta temporária.
-        scratch = Path(env['HOME']) / '.tmp'
+        # A pasta pessoal é do site: criar e acertar a pasta como root deixava-o trocá-la por uma ligação e ficar dono de /etc. É o próprio
+        # utilizador que a cria, por isso uma ligação plantada não lhe dá nada que ele já não tivesse.
+        scratch = (Path(env['HOME']) / '.tmp').as_posix()
         try:
-            scratch.mkdir(parents=True, exist_ok=True)
-            system.run(['chown', user, str(scratch)], check=False)
-            scratch.chmod(0o700)
-            env['TMPDIR'] = str(scratch)
-        except OSError:
+            system.run(['runuser', '-u', user, '--', 'mkdir', '-p', '-m', '700', '--', scratch], cwd='/')
+            env['TMPDIR'] = scratch
+        except RuntimeError:
             pass
     return system.run(unthrottled([*clean_env(env), 'runuser', '-u', user, '--', *args]), cwd=cwd, timeout=timeout)
 
@@ -172,8 +173,8 @@ def as_user(user, args, cwd=None, timeout=600, env=None):
 def _repair_home(user, home):
     """Cria a pasta pessoal e corrige donos errados (por exemplo caches criadas por uma execução antiga como root)."""
     home.mkdir(parents=True, exist_ok=True)
-    system.run(['chown', f'{user}:{user}', str(home)], check=False)
-    home.chmod(0o700)
+    safefs.chown(user, home, check=False)
+    safefs.chmod_dir(home, 0o700)
     if system.run(['find', str(home), '!', '-user', user, '-print', '-quit'], check=False).strip():
         system.run(['chown', '-R', f'{user}:{user}', str(home)], check=False)
 
@@ -200,7 +201,18 @@ def ensure_user(user, home=None):
             pass
     _repair_home(user, target)
 
+
 def prepare_release(cfg, base, user, log, private=False):
+    """Uma versão que não chega ao fim do build é apagada: não pode ocupar o lugar de uma versão boa na limpeza."""
+    release = base / 'releases' / str(time.time_ns())
+    try:
+        return _prepare_release(cfg, base, release, user, log, private)
+    except Exception:
+        shutil.rmtree(release, ignore_errors=True)
+        raise
+
+
+def _prepare_release(cfg, base, release, user, log, private):
     """Clone cfg['repository'] at cfg['branch'] into base/releases/<ns> as `user` and build it.
     Returns (release_path, commit_info). Tokens are passed through GIT_CONFIG_* env only."""
     from . import gitops
@@ -214,7 +226,6 @@ def prepare_release(cfg, base, user, log, private=False):
     system.run(['chown', '-R', f'{user}:{user}', str(base / 'shared')])
     if private:
         system.run(['chown', f'root:{user}', str(base), str(base / 'releases')])
-    release = base / 'releases' / str(time.time_ns())
     release.mkdir()
     release.chmod(mode)
     system.run(['chown', f'{user}:{user}', str(release)])
@@ -224,7 +235,7 @@ def prepare_release(cfg, base, user, log, private=False):
     info = {'sha': raw[0], 'author': raw[1] if len(raw) > 1 else '', 'date': int(raw[2]) if len(raw) > 2 and raw[2].isdigit() else None,
             'message': raw[3][:200] if len(raw) > 3 else ''}
     shutil.rmtree(release / '.git', ignore_errors=True)
-    (release / CHECKOUT_STAMP).write_text(str(time.time()))     # o que já vinha no repositório é anterior a esta marca
+    safefs.write_new(release / CHECKOUT_STAMP, str(time.time()))     # o que já vinha no repositório é anterior a esta marca
     runtime, build = cfg.get('runtime'), cfg.get('build', 'none')
     env_file = base / 'shared' / '.env'
     if runtime == 'docker':
@@ -264,8 +275,8 @@ def generate_compose(cfg, release, env_file, log):
         return
     inner = stack.docker_expose(dockerfile.read_text(errors='replace')) or int(cfg.get('port') or 3000)
     target = release / stack.GENERATED_COMPOSE
-    target.unlink(missing_ok=True)   # nunca escrever através de uma ligação que venha do repositório
-    target.write_text(stack.compose_for_dockerfile(inner, env_file.as_posix() if env_file.is_file() else None), encoding='utf-8')
+    # nunca escrever através de uma ligação que venha do repositório
+    safefs.write_new(target, stack.compose_for_dockerfile(inner, env_file.as_posix() if env_file.is_file() else None))
     cfg['compose_file'] = stack.GENERATED_COMPOSE
     log(f'Sem ficheiro Compose: criei um a partir do Dockerfile (porta {inner} do container, publicada só em 127.0.0.1).')
 
@@ -338,8 +349,10 @@ def adapt_php(site, log):
 
 
 def verify_published(site, log):
-    """Pede a página ao próprio Nginx e diz o que respondeu; avisa se a firewall ainda bloquear o acesso de fora."""
+    """Pede a página ao próprio Nginx e diz o que respondeu; avisa se a firewall ainda bloquear o acesso de fora.
+    Devolve o código HTTP (599 se não respondeu, None se o projeto não tem endereço público)."""
     import http.client
+    status = 599
     if site.get('access') == 'internal':
         log(f"Projeto só interno: responde em 127.0.0.1:{(ports(site) or ['?'])[0]} e não tem endereço público.")
         return
@@ -368,6 +381,7 @@ def verify_published(site, log):
             log(f"Aviso: a firewall bloqueia {', '.join(blocked)}. Na página do projeto usa «Abrir na firewall» para aceder de fora.")
     except (OSError, RuntimeError, KeyError, ValueError) as exc:
         log(f'Aviso: não consegui ler a firewall ({exc}).')
+    return status
 
 
 def units(site):
@@ -427,15 +441,47 @@ def start_app(site, log):
         log(f"Componente «{component['id']}» pronto.")
 
 
-def prune_releases(base, keep=3):
-    """Keep the newest releases plus whatever `current` points to."""
+def prune_releases(base, keep=3, protect=()):
+    """Guarda as versões mais novas, a que está no ar e as de `protect` (a anterior, para onde se volta atrás, e as pré-visualizações)."""
     releases = base / 'releases'
     if not releases.is_dir():
         return
-    current = (base / 'current').resolve() if (base / 'current').exists() else None
-    for old in sorted([p for p in releases.iterdir() if p.is_dir()], key=lambda p: p.name)[:-keep]:
-        if old.resolve() != current:
+    kept = {Path(p).resolve() for p in protect if p}
+    if (base / 'current').exists():
+        kept.add((base / 'current').resolve())
+    for old in sorted([p for p in releases.iterdir() if p.is_dir() and not p.is_symlink()], key=lambda p: p.name)[:-keep]:
+        if old.resolve() not in kept:
             shutil.rmtree(old, ignore_errors=True)
+
+
+def protected_releases(site):
+    """Versões que a limpeza nunca apaga: a última boa antes da atual e as que estão em pré-visualização."""
+    from . import staging
+    return [site.get('previous'), *[r.get('release') for r in staging.records() if r.get('site') == site['id']]]
+
+
+# ---------------------------------------------------------------- limites de cada site
+def machine_size():
+    """(memória em MB, núcleos) deste servidor."""
+    import psutil
+    return psutil.virtual_memory().total // 1048576, os.cpu_count() or 1
+
+
+def default_limits(size=None):
+    """Sem escolha feita: metade da memória e todos os núcleos menos um. Um site descontrolado deixa de poder parar o servidor."""
+    memory, cores = size or machine_size()
+    return {'memory_mb': max(512, memory // 2), 'cpu': max(100, (cores - 1) * 100) if cores > 1 else 90}
+
+
+def limits(site, size=None):
+    chosen, base = site.get('limits') or {}, default_limits(size)
+    return {k: int(chosen.get(k) or base[k]) for k in base}
+
+
+def limit_lines(site):
+    """Linhas do serviço systemd: acima da memória o processo é terminado e volta a arrancar; acima do CPU abranda."""
+    found = limits(site)
+    return f"MemoryMax={found['memory_mb']}M\nCPUQuota={found['cpu']}%\n"
 
 
 def site_path(site):
@@ -900,10 +946,10 @@ def deploy_manual(site, log):
     www = base / 'shared' / 'www'
     www.mkdir(parents=True, exist_ok=True)
     for directory in (base, base / 'shared', www):
-        directory.chmod(0o755)
+        safefs.chmod_dir(directory, 0o755)
     if not any(www.iterdir()):
         from . import offline
-        (www / 'index.html').write_text(offline.page(site, mode='soon'), encoding='utf-8')    # «Em breve» até enviares os ficheiros
+        safefs.write_new(www / 'index.html', offline.page(site, mode='soon'))    # «Em breve» até enviares os ficheiros
     system.run(['chown', '-R', f'{user}:{user}', str(base / 'shared')])
     switch(base / 'current', www)
     adapt_php(site, log)
@@ -950,7 +996,7 @@ ProtectHome=true
 ReadWritePaths={site_path(site)} {user_home(user) or site_path(site)}
 CPUAccounting=true
 MemoryAccounting=true
-# milhares de ligações em simultâneo (e um processo por núcleo, se a app usar cluster): o limite de origem é 1024 ficheiros
+{limit_lines(site)}# milhares de ligações em simultâneo (e um processo por núcleo, se a app usar cluster): o limite de origem é 1024 ficheiros
 LimitNOFILE=65536
 TasksMax=1024
 [Install]
@@ -963,10 +1009,11 @@ WantedBy=multi-user.target
 
 
 def docker_compose(site, release, *args, timeout=1800):
-    """Corre `docker compose` na release. O ficheiro vem do repositório, por isso é validado antes (containers.lint)."""
-    env = {**os.environ, 'PORT': str(site['port']), 'COMPOSE_PROJECT_NAME': 'xdc-' + site['id']}
+    """Corre `docker compose` na release. O ficheiro vem do repositório, por isso é validado antes (containers.lint). O ambiente é limpo:
+    com o do painel, um `${XDC_SECRET_KEY}` no Compose do repositório entregava ao container a chave que cifra os segredos."""
+    env = {'PORT': str(site['port']), 'COMPOSE_PROJECT_NAME': 'xdc-' + site['id'], **{k: os.environ[k] for k in ('HOME', 'DOCKER_HOST', 'DOCKER_CONFIG') if os.environ.get(k)}}
     extra = ['--env-file', str(site_path(site) / 'shared' / '.env')] if (site_path(site) / 'shared' / '.env').exists() else []
-    return system.run(['docker', 'compose', '-p', 'xdc-' + site['id'], '-f', str(release / site.get('compose_file', 'docker-compose.yml')), *extra, *args], cwd=str(release), timeout=timeout, env=env)
+    return system.run([*clean_env(env), 'docker', 'compose', '-p', 'xdc-' + site['id'], '-f', str(release / site.get('compose_file', 'docker-compose.yml')), *extra, *args], cwd=str(release), timeout=timeout)
 
 
 def docker_up(site, release, log):
@@ -975,7 +1022,7 @@ def docker_up(site, release, log):
     if not shutil.which('docker'):
         raise RuntimeError('Instala o Docker antes de publicar sites Docker.')
     config = _json.loads(docker_compose(site, release, 'config', '--format', 'json', timeout=60))
-    errors, warnings = containers.lint(config)
+    errors, warnings = containers.lint(config, release)
     if errors:
         raise RuntimeError('Compose do repositório recusado: ' + ' '.join(errors))
     for w in warnings:
@@ -1050,59 +1097,24 @@ def deploy(site_id, log):
     if site.get('source') == 'manual':
         return deploy_manual(site, log)
     release, info = prepare_release(site, base, user_for(site), log)
-    commit = info['sha']
-    if site['runtime'] == 'static':
-        adapt_static(site, release, log)
-    adapt_php(site, log)
-    public = release / site['public_dir']
-    if not public.is_dir() or not public.resolve().is_relative_to(release.resolve()):
-        raise RuntimeError(f"O diretório público «{site['public_dir']}» não existe ou sai da release. Confirma a pasta gerada pelo build.")
-    from . import webpolicy
     try:
-        if webpolicy.load(site, release):
-            log(f'Política do site ({webpolicy.FILE}): cabeçalhos de segurança, áreas privadas e página 404 aplicados no Nginx.')
-    except ValueError as exc:
-        raise RuntimeError(f'{exc} A versão nova NÃO entrou no ar e a anterior continua a funcionar.') from None
-    previous = (base / 'current').resolve() if (base / 'current').exists() else None
-    run_release_command(site, release, log)        # migrações e afins: antes de a versão nova entrar no ar (falha = nada muda)
-    try:
-        switch(base / 'current', release)
-        if site['runtime'] == 'docker':
-            docker_up(site, release, log)
-        if site['runtime'] in SERVICED:
-            node_service(site)
-        if site['runtime'] in PROXIED:
-            stack.wait_healthy(site['port'], unit=f"xdc-site-{site['id']}" if site['runtime'] in SERVICED else None)
-        if site['runtime'] == 'app':
-            start_app(site, log)
-        publish_nginx(site)
-        drop_old_service(site, log)
-        refresh_routes_to(site['id'], log)
+        previous, before = _put_live(site, base, release, log)
     except Exception:
-        if previous:
-            switch(base / 'current', previous)
-            restore_policy(site, release, previous, log)
-            if units(site):
-                for unit in units(site):
-                    system.run(['systemctl', 'restart', unit], check=False)
-            elif site['runtime'] == 'docker':
-                docker_up(site, previous, log)
-        else:
-            (base / 'current').unlink(missing_ok=True)
-            if units(site):
-                for unit in units(site):
-                    system.run(['systemctl', 'disable', '--now', unit], check=False)
-            elif site['runtime'] == 'docker':
-                system.run(['docker', 'compose', '-p', 'xdc-' + site['id'], 'down'], check=False)
+        # uma versão que não entrou no ar não fica no disco a empurrar para fora, na limpeza, a última que funcionou
+        if not (base / 'current').exists() or (base / 'current').resolve() != release.resolve():
+            shutil.rmtree(release, ignore_errors=True)
         raise
-    old_commit = site.get('commit')
+    commit = info['sha']
     learned = {k: site[k] for k in ('public_dir', 'compose_file', 'php_socket', 'spa_detected') if k in site}
+    active = run_config(site)
     site = store.site(site_id) or site
     site.update(learned)
-    site.update(commit=commit, commit_info=info, previous_commit=old_commit, deployed_at=time.time(), previous=str(previous) if previous else None, status='deployed')
+    site.update(commit=commit, commit_info=info, previous_commit=site.get('commit'), previous_commit_info=site.get('commit_info'), deployed_at=time.time(),
+                previous=str(previous) if previous else None, status='deployed', active_config=active, previous_config=before if previous else None)
+    site.pop('rejected_sha', None)
     store.save_site(site)
     store.execute('DELETE FROM settings WHERE key=?', (f'git:status:site:{site_id}',))
-    prune_releases(base)
+    prune_releases(base, protect=protected_releases(site))
     from . import offline
     if site.get('offline') and offline.keeps_running(site):
         # «Em desenvolvimento» com acesso de desenvolvimento: a versão nova já corre, só quem tem a senha a vê
@@ -1128,17 +1140,85 @@ def deploy(site_id, log):
     log(f"Release publicada: {commit[:12]} · {info.get('message', '')}")
 
 
-def restore_policy(site, failed, active, log):
-    """De volta a uma release com outra política (ou sem nenhuma): o Nginx volta a ser escrito a partir da que está no ar."""
+# O que faz uma versão arrancar. Fica guardado com a versão que está no ar e com a anterior: voltar atrás repõe as duas coisas.
+RUN_CONFIG = ('runtime', 'build', 'public_dir', 'compose_file', 'php_socket', 'spa_detected', 'start_command', 'components')
+
+
+def run_config(site):
+    return json.loads(json.dumps({k: site[k] for k in RUN_CONFIG if k in site}))
+
+
+def activate(site, release, log, before=None):
+    """Põe uma versão no ar e confirma que responde: troca a ligação, escreve e arranca os serviços, espera por eles e publica o Nginx.
+    É a mesma rotina para publicar e para voltar atrás. `before`: como o site corria, para retirar serviços que deixam de existir."""
+    switch(site_path(site) / 'current', release)
+    if site['runtime'] == 'docker':
+        docker_up(site, release, log)
+    if site['runtime'] in SERVICED:
+        node_service(site)
+    if site['runtime'] in PROXIED:
+        stack.wait_healthy(site['port'], unit=f"xdc-site-{site['id']}" if site['runtime'] in SERVICED else None)
+    if site['runtime'] == 'app':
+        start_app(site, log)
+    publish_nginx(site)
+    drop_old_service(site, log)
+    extra = sorted(set(units(before or {})) - set(units(site)))
+    for unit in extra:
+        system.run(['systemctl', 'disable', '--now', unit], check=False)
+        (Path('/etc/systemd/system') / f'{unit}.service').unlink(missing_ok=True)
+        log(f'Serviço {unit} retirado: esta versão não o usa.')
+    if extra:
+        system.run(['systemctl', 'daemon-reload'], check=False)
+    refresh_routes_to(site['id'], log)
+
+
+def reactivate(site, release, log, before=None):
+    """Depois de uma falha, volta a pôr no ar a versão que lá estava. Devolve se ela respondeu."""
+    try:
+        activate(site, release, log, before=before)
+        return True
+    except Exception as exc:
+        log(f'ATENÇÃO: a versão que estava no ar foi reposta, mas também não respondeu ({str(exc)[:600]}).')
+        return False
+
+
+def _put_live(site, base, release, log):
+    """Verifica a versão já construída, corre o comando de publicação e põe-na no ar. Devolve (versão anterior, como ela arrancava)."""
+    before = site.get('active_config') or run_config(store.site(site['id']) or site)
+    if site['runtime'] == 'static':
+        adapt_static(site, release, log)
+    adapt_php(site, log)
+    public = release / site['public_dir']
+    if not public.is_dir() or not public.resolve().is_relative_to(release.resolve()):
+        raise RuntimeError(f"O diretório público «{site['public_dir']}» não existe ou sai da release. Confirma a pasta gerada pelo build.")
     from . import webpolicy
-    if webpolicy.differs(site, failed, active):
-        try:
-            publish_nginx(site)
-        except Exception as exc:
-            log(f'Aviso: não consegui repor a configuração do Nginx da versão anterior ({exc}).')
+    try:
+        if webpolicy.load(site, release):
+            log(f'Política do site ({webpolicy.FILE}): cabeçalhos de segurança, áreas privadas e página 404 aplicados no Nginx.')
+    except ValueError as exc:
+        raise RuntimeError(f'{exc} A versão nova NÃO entrou no ar e a anterior continua a funcionar.') from None
+    previous = (base / 'current').resolve() if (base / 'current').exists() else None
+    run_release_command(site, release, log)        # migrações e afins: antes de a versão nova entrar no ar (falha = nada muda)
+    running = {**site, **before}
+    try:
+        activate(site, release, log, before=running if previous else None)
+    except Exception:
+        if previous:
+            log('A versão nova não ficou de pé: a repor a que estava no ar…')
+            reactivate(running, previous, log, before=site)
+        else:
+            (base / 'current').unlink(missing_ok=True)
+            if units(site):
+                for unit in units(site):
+                    system.run(['systemctl', 'disable', '--now', unit], check=False)
+            elif site['runtime'] == 'docker':
+                system.run(['docker', 'compose', '-p', 'xdc-' + site['id'], 'down'], check=False)
+        raise
+    return previous, before
 
 
 def rollback(site_id, log):
+    """Volta à versão anterior com o arranque que ela tinha e só a dá por reposta depois de responder. Se não responder, fica a atual."""
     system.require_linux()
     site = store.site(site_id)
     if not site or not site.get('previous'):
@@ -1148,33 +1228,45 @@ def rollback(site_id, log):
     if not previous.resolve().is_relative_to((base / 'releases').resolve()) or not previous.is_dir():
         raise RuntimeError('Release anterior inválida.')
     current = (base / 'current').resolve()
-    switch(base / 'current', previous)
+    active = site.get('active_config') or run_config(site)
+    target = {**site, **(site.get('previous_config') or {})}
     from . import offline
     stopped = site.get('offline') and not offline.keeps_running(site)
-    try:
-        if stopped:
-            log('O site está desligado: a release anterior fica ativa quando o voltares a ligar.')
-        elif site['runtime'] == 'docker':
-            docker_up(site, previous, log)
-        for unit in [] if stopped else units(site):
-            system.run(['systemctl', 'restart', unit])
-        from . import webpolicy
-        if webpolicy.differs(site, current, previous):
-            publish_nginx(site)
-        system.run(['nginx', '-t'])
-        system.run(['systemctl', 'reload', 'nginx'])
-    except Exception:
-        switch(base / 'current', current)
-        restore_policy(site, previous, current, log)
-        if units(site):
-            for unit in units(site):
-                system.run(['systemctl', 'restart', unit], check=False)
-        elif site['runtime'] == 'docker':
-            docker_up(site, current, log)
-        raise
-    site.update(previous=str(current), commit=site.get('previous_commit') or site.get('commit'), previous_commit=site.get('commit'), deployed_at=time.time())
+    if stopped:
+        switch(base / 'current', previous)
+        try:
+            publish_nginx(target)
+        except Exception:
+            switch(base / 'current', current)
+            raise
+        log('O site está desligado: a versão anterior fica ativa quando o voltares a ligar.')
+    else:
+        try:
+            activate(target, previous, log, before=site)
+        except Exception as exc:
+            log('A versão anterior não ficou de pé: a repor a que estava no ar…')
+            back = reactivate({**site, **active}, current, log, before=target)
+            raise RuntimeError(('Não voltei atrás: a versão anterior não respondeu e a que estava no ar continua a funcionar.\n' if back else
+                                'Não consegui voltar atrás e a versão que estava no ar também não respondeu. Vê os logs do projeto.\n') + str(exc)) from exc
+    if target.get('start_command') != site.get('start_command'):
+        log(f"Comando de arranque reposto com a versão: {target.get('start_command') or 'o do projeto'}")
+    rejected = site.get('commit')
+    site = {**(store.site(site_id) or site), **(site.get('previous_config') or {})}
+    site.update(previous=str(current), commit=site.get('previous_commit') or rejected, previous_commit=rejected, deployed_at=time.time(),
+                commit_info=site.get('previous_commit_info') or {}, previous_commit_info=site.get('commit_info'),
+                active_config=run_config(target), previous_config=active, rejected_sha=rejected)
     store.save_site(site)
-    log('Release anterior restaurada.')
+    if site.get('auto_deploy'):
+        log(f"A publicação automática não volta a pôr {str(rejected or '')[:12]} no ar: espera pelo próximo commit.")
+    if stopped:
+        return
+    status = verify_published(site, log)
+    from . import cfmanage
+    cfmanage.purge_after_deploy(site, log)
+    if status is None or status < 400:
+        log('✓ Versão anterior reposta' + (' e a responder.' if status else '.'))
+    else:
+        log(f'Versão anterior reposta, mas o endereço responde HTTP {status}: confirma o site.')
 
 
 def site_metrics(site):
@@ -1318,9 +1410,17 @@ def own_environment(site):
     try:
         user = user_for(site)
         system.run(['id', '-u', user])
-        system.run(['chown', f'{user}:{user}', str(shared), str(shared / '.env')])
+        safefs.chown(user, shared, shared / '.env')
     except (OSError, RuntimeError, KeyError):
         pass   # antes do primeiro deploy o utilizador ainda não existe: o deploy acerta o dono
+
+
+def remember_config(site):
+    """A versão no ar respondeu com este arranque: é a ele que uma publicação falhada tem de regressar."""
+    fresh = store.site(site['id'])
+    if fresh:
+        fresh['active_config'] = run_config(site)
+        store.save_site(fresh)
 
 
 def restart(site, log):
@@ -1334,8 +1434,10 @@ def restart(site, log):
     elif site['runtime'] in SERVICED:
         node_service(site)
         stack.wait_healthy(site['port'], unit=f"xdc-site-{site['id']}")
+        remember_config(site)
     elif site['runtime'] == 'app':
         start_app(site, log)
+        remember_config(site)
     else:
         if site['runtime'] == 'php':
             link = current / '.env'

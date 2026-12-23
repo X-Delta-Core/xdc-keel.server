@@ -55,7 +55,7 @@ const TOURS = {
       { sel: '.tune-score', side: 'right', title: 'Pontuação', text: 'Quantos ajustes recomendados já estão ativos. Quanto mais perto de 100, melhor afinado está o servidor.' },
       { go: 'server/manutencao', sel: '[data-action="ops-clean"]', side: 'left', title: 'Manutenção', text: 'Mostra o espaço por pasta e limpa caches, logs antigos e imagens Docker sem apagar dados dos teus sites.' },
       { go: 'server/cron', sel: '[data-action="cron-new"]', side: 'left', title: 'Tarefas agendadas', text: 'Corre comandos sozinho, por exemplo uma cópia de segurança às 03:00. Escolhes o horário numa lista, e cada execução fica registada.' },
-      { go: 'server/acessos', sel: '[data-action="user-new"]', side: 'left', title: 'Acessos SSH', text: 'Cria utilizadores só com chave SSH e autoriza ou remove chaves. Depois podes desligar a palavra-passe no SSH, que é a proteção mais forte contra ataques.' },
+      { go: 'server/acessos', sel: '[data-action="linuxuser-new"]', side: 'left', title: 'Acessos SSH', text: 'Cria utilizadores só com chave SSH e autoriza ou remove chaves. Depois podes desligar a palavra-passe no SSH, que é a proteção mais forte contra ataques.' },
       { go: 'monitoring/disponibilidade', sel: '[data-action="uptime-new"]', side: 'left', title: 'Disponibilidade', text: 'Vigia sites e portas de minuto a minuto e avisa por email ou Telegram quando caem e quando voltam.' },
     ],
   },

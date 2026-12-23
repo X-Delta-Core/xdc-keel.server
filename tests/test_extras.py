@@ -213,7 +213,8 @@ class AccountsApiTests(unittest.TestCase):
         self.assertEqual(self.login('doisfatores', 'palavra-passe-2fa-1234', code)[1].status_code, 200)
         self.assertEqual(self.login('doisfatores', 'palavra-passe-2fa-1234', code)[1].status_code, 401)  # consumido
         uid = next(u['id'] for u in self.client.get('/api/users').json() if u['username'] == 'doisfatores')
-        self.assertEqual(self.client.post(f'/api/users/{uid}/2fa/reset', headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/users/{uid}/2fa/reset', headers=self.headers).status_code, 403)   # só com a sessão não chega
+        self.assertEqual(self.client.post(f'/api/users/{uid}/2fa/reset', json={'confirm_password': 'a-test-password-1234'}, headers=self.headers).status_code, 200)
         self.assertEqual(self.login('doisfatores', 'palavra-passe-2fa-1234')[1].status_code, 200)
         self.client.delete(f'/api/users/{uid}', headers=self.headers)
 
@@ -1142,7 +1143,7 @@ class RuntimeTests(unittest.TestCase):
         from server import deploy
         calls = []
         with patch.object(deploy.system, 'run', lambda args, **k: calls.append(args) or ('' if args[0] != 'id' else (_ for _ in ()).throw(RuntimeError('no such user')))), \
-             patch.object(Path, 'mkdir', lambda *a, **k: None), patch.object(Path, 'chmod', lambda *a, **k: None):
+             patch.object(Path, 'mkdir', lambda *a, **k: None), patch.object(deploy.safefs, 'chmod_dir', lambda *a: None):
             deploy.ensure_user('xdc-teste-abc123')
         useradd = next(c for c in calls if c[0] == 'useradd')
         self.assertIn('--no-create-home', useradd)
@@ -1298,7 +1299,7 @@ class OpsTests(unittest.TestCase):
         store.set_setting('ops:uptime_state', {})
         results = iter([(True, 20, 'HTTP 200'), (False, 8000, 'timeout'), (False, 8000, 'timeout'), (True, 30, 'HTTP 200')])
         try:
-            with patch.object(ops, 'check_monitor', lambda m: next(results)), patch.object(alerts, 'config', lambda: {'enabled': True}), patch.object(alerts, 'dispatch', lambda s, b, c=None: sent.append(s)):
+            with patch.object(ops, 'check_monitor', lambda m: next(results)), patch.object(alerts, 'config', lambda: {'enabled': True}), patch.object(alerts, 'dispatch', lambda s, b, c=None, level='', event=None: sent.append(s)):
                 now = 1_000_000.0
                 for i in range(4):
                     ops.tick(now + i * 120)
@@ -1364,7 +1365,7 @@ class SiteUserHomeTests(unittest.TestCase):
             return 'caminho/root-owned' if args[0] == 'find' else ''
         import types
         fake_pwd = types.SimpleNamespace(getpwnam=lambda n: types.SimpleNamespace(pw_dir='/home/xdc-velho'))
-        with patch.dict('sys.modules', {'pwd': fake_pwd}), patch.object(deploy.system, 'run', fake), patch.object(Path, 'mkdir', lambda *a, **k: None), patch.object(Path, 'chmod', lambda *a, **k: None):
+        with patch.dict('sys.modules', {'pwd': fake_pwd}), patch.object(deploy.system, 'run', fake), patch.object(Path, 'mkdir', lambda *a, **k: None), patch.object(deploy.safefs, 'chmod_dir', lambda *a: None):
             deploy.ensure_user('xdc-velho')
         flat = [' '.join(c) for c in calls]
         self.assertTrue(any(c.startswith('usermod --home') and 'homes' in c.replace('\\', '/') for c in flat), flat)

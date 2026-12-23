@@ -31,7 +31,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import accounts, store, system
-from .siteanalytics import ASSET, BOT, COUNTRY, LINE, _stamp
+from .siteanalytics import COUNTRY, LINE, _stamp, is_error, is_page, is_person
 
 router = APIRouter(prefix='/api')
 
@@ -119,8 +119,8 @@ def _ref(ref, own):
 
 class Batch:
     """Contagens de uma leitura, gravadas de uma vez numa só transação."""
-    def __init__(self, salt):
-        self.salt = salt
+    def __init__(self, salt, offline=()):
+        self.salt, self.offline = salt, set(offline)        # `offline`: sites desligados de propósito, onde o 503 é o esperado
         self.hours = collections.defaultdict(lambda: [0, 0, 0, 0, 0, 0])
         self.day_v, self.hour_v, self.first = set(), set(), {}
         self.dims = collections.Counter()
@@ -136,13 +136,13 @@ class Batch:
         self.lines += 1
         hour, day = int(ts // 3600) * 3600, int(ts // 86400) * 86400
         code, size, ua, ip, path = int(m[5]), m[6], m[8], m[1], m[4]
-        bot = bool(BOT.search(ua))
-        human = not bot and m[3] == 'GET' and code < 400 and not ASSET.search(path)
+        bot = not is_person(ua)
+        human = is_page(m[3], code, path, ua)
         h = self.hours[(site, hour)]
         h[0] += 1
         h[1] += human
         h[2] += int(size) if size.isdigit() else 0
-        h[3] += code >= 500
+        h[3] += is_error(code, ua, site in self.offline)
         h[4] += code == 404
         h[5] += bot
         self.dims[(site, day, 'status', f'{code // 100}xx')] += 1
@@ -221,7 +221,7 @@ def ingest(now=None):
         return 0                                       # outra leitura já está a correr
     try:
         init()
-        batch, salt = Batch(_salt()), None
+        batch, salt = Batch(_salt(), [s['id'] for s in store.sites() if s.get('offline')]), None
         with connect() as db:
             offsets = {r['path']: (r['inode'], r['pos']) for r in db.execute('SELECT path, inode, pos FROM vs_offset')}
         updates = []

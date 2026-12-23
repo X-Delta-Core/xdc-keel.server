@@ -27,6 +27,22 @@ PERIODS = {'1h': (3600, 12), '6h': (6 * 3600, 24), '24h': (24 * 3600, 48), '7d':
 LINE = re.compile(r'^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\d+|-) "([^"]*)" "([^"]*)"(?: "([^"]*)" "([^"]*)")?')
 ASSET = re.compile(r'\.(?:js|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|map|avif|mp4)(?:\?|$)', re.I)
 BOT = re.compile(r'bot|crawl|spider|slurp|curl|wget|python|monitor|uptime|headless|xdc-screen|xdc-preview', re.I)
+API_PATH = re.compile(r'^/(?:[^/?]+/)?(?:api|graphql)(?:[/?]|$)', re.I)
+MONITOR = re.compile(r'^XDC-(?:Control|Keel)-Uptime/', re.I)
+
+
+def is_person(ua):
+    """Um navegador. Serviços e aplicações que falam com uma API não são visitas: só um deles fazia 16 mil «páginas» por dia."""
+    return ua.startswith(('Mozilla/', 'Opera/')) and not BOT.search(ua)
+
+
+def is_page(method, code, path, ua):
+    return is_person(ua) and method == 'GET' and code < 400 and not ASSET.search(path) and not API_PATH.match(path)
+
+
+def is_error(code, ua, offline=False):
+    """Erro do servidor a sério: nem o 503 de um site que se desligou de propósito nem o que o próprio painel provoca ao testar."""
+    return code >= 500 and not MONITOR.match(ua) and not (offline and code == 503)
 COUNTRY = re.compile(r'[A-Z]{2}')
 MAX_BYTES = 120_000_000     # por pedido, somando todos os ficheiros lidos
 
@@ -119,8 +135,9 @@ def collect(site, period, now=None, full_ips=True):
             code, size, ua, ip = int(m[5]), m[6], m[8], m[1]
             bucket['requests'] += 1
             bucket['bytes'] += int(size) if size.isdigit() else 0
-            bucket['errors'] += code >= 500
-            human = not BOT.search(ua) and m[3] == 'GET' and code < 400 and not ASSET.search(m[4])
+            failed = is_error(code, ua, bool(site.get('offline')))
+            bucket['errors'] += failed
+            human = is_page(m[3], code, m[4], ua)
             visitor = _visitor(ip, ua, ts) if human else None
             if visitor:
                 bucket['visitors'].add(visitor)
@@ -129,7 +146,7 @@ def collect(site, period, now=None, full_ips=True):
             slot = series[min(buckets - 1, int((ts - start) / step))]
             slot['requests'] += 1
             slot['bytes'] += int(size) if size.isdigit() else 0
-            slot['errors'] += code >= 500
+            slot['errors'] += failed
             if visitor:
                 slot['visitors'].add(visitor)
             ips[ip if full_ips else _mask(ip)] += 1

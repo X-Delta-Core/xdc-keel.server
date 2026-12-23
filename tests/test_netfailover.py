@@ -11,6 +11,10 @@ ROUTES = "default via 192.168.1.1 dev enp3s0 proto dhcp metric 100\ndefault via 
 ADDRS = "2: enp3s0    inet 192.168.1.10/24 brd 192.168.1.255 scope global\n3: wlp2s0    inet 192.168.1.11/24 brd 192.168.1.255 scope global\n"
 
 
+def setUpModule():
+    nf.store.init()
+
+
 def fresh():
     return {'active': None, 'fails': {}, 'oks': {}, 'down_since': {}, 'last_probe': {}, 'health': {}, 'thread': None}
 
@@ -112,7 +116,7 @@ class DataAndConfigTests(unittest.TestCase):
     def test_config_is_clamped_and_complete(self):
         with patch.object(nf.store, 'setting', return_value={'order': ['modem'], 'fails': 99, 'limit_mb': -5}):
             cfg = nf.config()
-        self.assertEqual(cfg['order'], ['modem', 'ethernet', 'wifi'])
+        self.assertEqual(cfg['order'], ['modem', 'ethernet', 'wifi', 'phone'])
         self.assertEqual((cfg['fails'], cfg['limit_mb']), (20, 0))
 
     def test_admin_interface_by_subnet(self):
