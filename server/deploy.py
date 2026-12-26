@@ -119,9 +119,15 @@ def user_home(user):
 _scope = {'ok': None}
 
 
+def build_quota(cores=None):
+    """Processador que uma compilação pode gastar: metade dos núcleos, nunca menos de um. Com todos ao máximo, uma máquina pequena (um Mac mini)
+    passava de 47 para 100 °C em segundos a cada publicação."""
+    return max(100, (cores or os.cpu_count() or 1) * 50)
+
+
 def unthrottled(args):
     """Compilações (npm, pip, composer, dotnet) correm fora do serviço do painel: sem isto herdavam o limite de 60 % de um núcleo e os
-    768 MB do painel e demoravam muito mais do que o servidor permite. Ficam com prioridade abaixo dos sites em produção."""
+    768 MB do painel e demoravam muito mais do que o servidor permite. Ficam com prioridade abaixo dos sites em produção e com metade dos núcleos (calor)."""
     if _scope['ok'] is None:
         _scope['ok'] = False
         if system.LINUX and shutil.which('systemd-run') and hasattr(os, 'geteuid') and os.geteuid() == 0:
@@ -130,7 +136,7 @@ def unthrottled(args):
             except (OSError, subprocess.SubprocessError):
                 pass
     if _scope['ok']:
-        return ['systemd-run', '--scope', '--quiet', '--collect', '-p', 'CPUWeight=60', '-p', 'IOWeight=60', '--', *args]
+        return ['systemd-run', '--scope', '--quiet', '--collect', '-p', 'CPUWeight=60', '-p', f'CPUQuota={build_quota()}%', '-p', 'IOWeight=60', '--', *args]
     return list(args)
 
 

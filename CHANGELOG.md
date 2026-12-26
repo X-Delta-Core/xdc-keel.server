@@ -52,6 +52,8 @@ XDC Keel (formerly XDC Control) is in the **0.x** phase: it works and is in use,
 
 ## 0.9.4 · 2026-12-23
 
+**Fixed: deploys no longer overheat small servers.** A build used every core at full speed and took a Mac mini from 47 to 100 °C in seconds. Builds now use half of the cores: they take a little longer and the sites keep the rest.
+
 **Security**
 - **A site can no longer influence the server through its own folder.** The panel stops following links when it changes owners, permissions or files there (`server/safefs.py`). Names that come from a repository are checked before they reach systemd or Nginx.
 - **Docker Compose files are read against a closed list.** An option the panel does not know is refused, and so are builds, secrets and mounts outside the project. Compose no longer sees the panel's own environment.

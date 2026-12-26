@@ -52,6 +52,8 @@ O XDC Keel (antes XDC Control) está na fase **0.x**: já funciona e é usado, m
 
 ## 0.9.4 · 2026-12-23
 
+**Corrigido: as publicações já não aquecem demais os servidores pequenos.** Uma compilação usava todos os núcleos ao máximo e levava um Mac mini de 47 para 100 °C em segundos. Agora usa metade dos núcleos: demora um pouco mais e os sites ficam com o resto.
+
 **Segurança**
 - **Um site já não consegue influenciar o servidor através da sua própria pasta.** O painel deixa de seguir ligações quando muda donos, permissões ou ficheiros lá dentro (`server/safefs.py`). Os nomes que vêm de um repositório são verificados antes de chegarem ao systemd ou ao Nginx.
 - **Os ficheiros Docker Compose são lidos contra uma lista fechada.** Uma opção que o painel não conhece é recusada, tal como builds, segredos e montagens fora do projeto. O Compose já não vê o ambiente do próprio painel.
