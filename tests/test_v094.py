@@ -273,6 +273,7 @@ class AccountTests(unittest.TestCase):
     def test_failed_sign_ins_are_recorded_and_never_show_what_was_typed(self):
         self.addCleanup(store.execute, "DELETE FROM audit WHERE action='session.login.failed'")
         self.addCleanup(core.attempts.clear)
+        store.execute("DELETE FROM audit WHERE action='session.login.failed'")          # as de outros testes
         r = self.client.post('/api/auth/login', json={'username': 'palavra-no-sitio-errado', 'password': 'nao-e-esta-1234'})
         self.assertEqual(r.status_code, 401)
         rows = store.query("SELECT * FROM audit WHERE action='session.login.failed'")
@@ -373,7 +374,8 @@ class HonestNumberTests(unittest.TestCase):
     def test_up_to_date_includes_the_operating_system(self):
         quiet = [mock.patch.object(system, 'LINUX', True), mock.patch.object(store, 'setting', return_value={})]
         for updates, tone, value in (([], 'ok', 'Em dia'), ([{'package': 'openssl', 'security': True}], 'warn', '1 disponível'), ([{'package': 'nano', 'security': False}], 'mute', '1 disponível')):
-            with self.subTest(value=value, tone=tone), quiet[0], quiet[1], mock.patch.object(features, 'updates', return_value={'updates': updates}):
+            with self.subTest(value=value, tone=tone), quiet[0], quiet[1], mock.patch.object(system, 'host_extra', return_value={'reboot_required': False}), \
+                    mock.patch.object(features, 'updates', return_value={'updates': updates}):
                 if Path('/var/run/reboot-required').exists():
                     self.skipTest('este servidor pede um reinício')
                 card = statusstrip.updates_card()

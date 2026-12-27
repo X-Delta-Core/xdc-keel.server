@@ -7,10 +7,20 @@ A captura é feita pelo Chromium em modo headless que o servidor já usa no ecr�
 resolvido para 127.0.0.1): nunca se captura um URL vindo de um pedido. Projetos «Só interno» são capturados pela porta
 interna (127.0.0.1:<porta>), sem passar por nenhum endereço público.
 
+Quando o HTTPS do domínio é feito pela Cloudflare (túnel), o Nginx daqui só tem HTTP. Uma página aberta assim fica sem estilos se
+mandar carregar tudo por HTTPS (`upgrade-insecure-requests`) e a API recusa a origem `http://`. Por isso, só durante a captura,
+`https_front` abre uma entrada HTTPS local à frente desse Nginx: a página vê o mesmo endereço que os visitantes.
+
 Corre numa thread própria, fora da fila de operações: uma página lenta não atrasa publicações nem cópias."""
+import asyncio
+import base64
+import contextlib
+import datetime
+import hashlib
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -75,7 +85,72 @@ def browser():
     return next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None)
 
 
-def command(exe, url, host, work, sandbox=True):
+def _certificate(host, folder):
+    """Certificado descartável para `host`. Devolve (ficheiro com chave e certificado, impressão da chave pública para o Chromium)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'xdc-preview')])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host), x509.DNSName('www.' + host)]), False).sign(key, hashes.SHA256()))
+    encoding, public = serialization.Encoding, serialization.PublicFormat.SubjectPublicKeyInfo
+    path = Path(folder, 'front.pem')
+    path.touch(0o600)
+    path.write_bytes(key.private_bytes(encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()) + cert.public_bytes(encoding.PEM))
+    return path, base64.b64encode(hashlib.sha256(key.public_key().public_bytes(encoding.DER, public)).digest()).decode()
+
+
+async def _pipe(reader, writer):
+    with contextlib.suppress(OSError, ssl.SSLError):
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    writer.close()
+
+
+@contextlib.contextmanager
+def https_front(host, upstream=80):
+    """Entrada HTTPS em 127.0.0.1 (porta livre) que entrega ao Nginx local. Existe só dentro do `with`. Dá (porta, impressão da chave)."""
+    async def handle(reader, writer):
+        try:
+            up_reader, up_writer = await asyncio.open_connection('127.0.0.1', upstream)
+        except OSError:
+            writer.close()
+            return
+        await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+
+    with tempfile.TemporaryDirectory(prefix='xdc-preview-tls-') as folder:          # só do painel: o `nobody` não lê a chave
+        pem, pin = _certificate(host, folder)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(pem)
+        loop = asyncio.new_event_loop()
+        loop.set_exception_handler(lambda *_: None)          # o Chromium corta ligações a meio quando acaba: não é um erro
+        server = loop.run_until_complete(asyncio.start_server(handle, '127.0.0.1', 0, ssl=context))
+        thread = threading.Thread(target=loop.run_forever, name='preview-tls', daemon=True)
+        thread.start()
+
+        async def stop():
+            server.close()
+            pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            yield server.sockets[0].getsockname()[1], pin
+        finally:
+            with contextlib.suppress(Exception):
+                asyncio.run_coroutine_threadsafe(stop(), loop).result(5)
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(5)
+            if not thread.is_alive():
+                loop.close()
+
+
+def command(exe, url, host, work, sandbox=True, front=None):
     args = [exe, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio', '--no-first-run', '--no-default-browser-check',
             '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-dev-shm-usage',
             f'--user-data-dir={work}/profile', '--window-size=1280,800', '--force-device-scale-factor=0.5', '--virtual-time-budget=8000',
@@ -86,7 +161,10 @@ def command(exe, url, host, work, sandbox=True):
             '--disable-crash-reporter', '--disable-breakpad', f'--crash-dumps-dir={work}/crash', '--no-crashpad']
     if host:
         # só o nome do projeto (e o www) vão para esta máquina; o resto da página carrega como num navegador normal
-        args.append(f'--host-resolver-rules=MAP {host} 127.0.0.1, MAP www.{host} 127.0.0.1')
+        here = f'127.0.0.1:{front[0]}' if front else '127.0.0.1'
+        args.append(f'--host-resolver-rules=MAP {host} {here}, MAP www.{host} {here}')
+    if front:
+        args.append(f'--ignore-certificate-errors-spki-list={front[1]}')      # aceita só o certificado desta captura
     if not sandbox:
         args.append('--no-sandbox')
     return args + [url]
@@ -141,10 +219,15 @@ def capture(site, accept_blank=True):
             nobody = pwd.getpwnam('nobody')
             os.chown(work, nobody.pw_uid, nobody.pw_gid)
         shot = Path(work) / 'shot.png'
-        code, err = _run_as_nobody(command(exe, url, host, work), work)
-        if not shot.is_file():
-            # sem namespaces de utilizador o sandbox do Chromium não arranca: tenta sem ele (continua a ser `nobody`, com tempo limite)
-            code, err = _run_as_nobody(command(exe, url, host, work, sandbox=False), work)
+        from . import tunnel
+        behind_tunnel = bool(host) and tunnel.covers(host)
+        with https_front(host) if behind_tunnel else contextlib.nullcontext() as front:
+            if front:
+                url = f'https://{host}/'
+            code, err = _run_as_nobody(command(exe, url, host, work, front=front), work)
+            if not shot.is_file():
+                # sem namespaces de utilizador o sandbox do Chromium não arranca: tenta sem ele (continua a ser `nobody`, com tempo limite)
+                code, err = _run_as_nobody(command(exe, url, host, work, sandbox=False, front=front), work)
         if not shot.is_file():
             raise RuntimeError(f'O Chromium não gerou a captura (código {code}). {chromium_reason(err)}'.strip())
         data = shot.read_bytes()

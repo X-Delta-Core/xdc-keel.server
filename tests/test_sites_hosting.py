@@ -1,6 +1,10 @@
 """Gestão de sites ao nível de um alojamento: variáveis de ambiente (lista completa, valores só a pedido de um administrador),
 análises por site a partir dos registos do Nginx e pré-visualizações capturadas pelo próprio servidor."""
+import http.client
+import http.server
+import ssl
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -187,6 +191,50 @@ class PreviewTests(Case):
         self.assertEqual(previews.chromium_reason(stderr), 'GPU process failed')
         with self.assertRaises(ValueError):
             previews.path_for('../etc')
+
+    def test_a_domain_behind_the_tunnel_is_captured_over_https(self):
+        """O Nginx do túnel só tem HTTP: aberta assim, uma página com `upgrade-insecure-requests` ficava sem estilos."""
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = f"{self.headers['Host']} {self.path}".encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        nginx = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        threading.Thread(target=nginx.serve_forever, daemon=True).start()
+        self.addCleanup(nginx.server_close)
+        self.addCleanup(nginx.shutdown)
+        with previews.https_front('loja.exemplo.pt', nginx.server_port) as front:
+            context = ssl.create_default_context()
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+            for path in ('/', '/estilos.css'):
+                link = http.client.HTTPSConnection('127.0.0.1', front[0], context=context, timeout=5)
+                link.request('GET', path, headers={'Host': 'loja.exemplo.pt'})
+                self.assertEqual(link.getresponse().read().decode(), f'loja.exemplo.pt {path}')
+                link.close()
+        with self.assertRaises(OSError):                                                       # fecha com a captura
+            http.client.HTTPSConnection('127.0.0.1', front[0], context=context, timeout=2).connect()
+
+        seen = []
+
+        def run(args, work):
+            seen.append(args)
+            Path(work, 'shot.png').write_bytes(b'\x89PNG\r\n\x1a\n' + b'x' * 20000)
+            return 0, ''
+        live = {**self.site, 'deployed_at': 1.0, 'access': 'domain'}
+        for covered in (True, False):
+            with patch.object(previews, 'PREVIEWS', self.root / 'p'), patch.object(previews, 'browser', lambda: '/usr/bin/chromium'), \
+                    patch.object(previews.os, 'geteuid', lambda: 1000, create=True), patch.object(previews, '_run_as_nobody', run), \
+                    patch('server.tunnel.covers', lambda host: covered):
+                previews.capture(live)
+        self.assertEqual([a[-1] for a in seen], ['https://loja.exemplo.pt/', 'http://loja.exemplo.pt/'])
+        self.assertTrue(any(a.startswith('--ignore-certificate-errors-spki-list=') for a in seen[0]))
+        self.assertRegex(' '.join(seen[0]), r'MAP loja\.exemplo\.pt 127\.0\.0\.1:\d+,')
+        self.assertFalse(any('certificate' in a for a in seen[1]))
 
     def test_image_route_and_refresh(self):
         folder = self.root / 'previews'
