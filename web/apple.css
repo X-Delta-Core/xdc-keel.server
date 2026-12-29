@@ -962,7 +962,18 @@ html:root :is(.input-group, .copy-field):focus-within { box-shadow: 0 0 0 1px va
 html:root .field.invalid .input-group { box-shadow: 0 0 0 1px var(--danger) inset, 0 0 0 4px color-mix(in srgb, var(--danger) 25%, transparent); }
 html:root .input-group > .addon { flex: none; padding: 0 0 0 13px; border: 0; background: none; font-size: 13px; } html:root .input-group > .addon.after { padding: 0 13px 0 0; }
 html:root .input-group .icon-button { flex: none; margin-right: 4px; border: 0; border-radius: 999px; background: transparent; } html:root .input-group .icon-button:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
-html:root .copy-field .button { flex: none; min-height: 32px; height: 32px; margin-right: 4px; border-radius: 999px; }
+/* lista dentro da caixa (subdomínio + domínio, conta + «Ligar conta»): sem moldura própria e sem espremer o campo ao lado */
+html:root .input-group > select:not([multiple]):not([size]) { flex: 1 1 0; width: auto; min-width: 0; border: 0; border-radius: var(--r-field); outline: 0; background-color: transparent; box-shadow: none; }
+html:root .input-group > .addon + select:not([multiple]):not([size]) { flex: 0 1 auto; field-sizing: content; max-width: 62%; padding-left: 3px; }
+html:root .input-group > input:has(+ .addon + select) { min-width: 80px; } html:root .input-group > .addon.after:has(+ select) { padding: 0; }
+html:root :is(.input-group > .button, .copy-field .button) { flex: none; min-height: 32px; height: 32px; margin-right: 4px; border-radius: 999px; }
+.git-pick-row { flex-wrap: wrap; margin-bottom: 16px; }
+/* cinco cartões de escolha: 3 + 2 a toda a largura (no telemóvel o último ocupa a linha), sem deixar um sozinho */
+@media (min-width: 761px) {
+  .pick-grid:has(> :nth-child(5):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pick-grid:has(> :nth-child(5):last-child) > * { grid-column: span 2; } .pick-grid:has(> :nth-child(5):last-child) > :nth-child(n+4) { grid-column: span 3; }
+}
+@media (max-width: 560px) { .pick-grid > :nth-child(odd):last-child { grid-column: 1 / -1; } }
 /* diálogos: vidro mais opaco, para o texto da página não se misturar com o do diálogo */
 html:root dialog.ui-dialog { background: color-mix(in srgb, var(--surface) 96%, transparent); }
 /* Consola: a mesma moldura dos outros cartões, cantos incluídos */

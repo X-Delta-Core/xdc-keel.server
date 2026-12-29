@@ -154,7 +154,8 @@ const SiteWizard2 = {
           },
           onInput: (k, s, ctl, el) => {
             if (k === 'id') s.touched = true;
-            if (k === 'name' && !s.touched) { s.id = slugify(el.value); const i = $('[data-s=id]'); if (i) i.value = s.id; if (!s.sub) { s.sub = s.id; const sub = $('[data-s=sub]'); if (sub) sub.value = s.sub; } }
+            if (k === 'sub') s.sub_touched = !!s.sub;   // o subdomínio acompanha o nome até ser escrito à mão
+            if (k === 'name' && !s.touched) { s.id = slugify(el.value); const i = $('[data-s=id]'); if (i) i.value = s.id; if (!s.sub_touched) { s.sub = s.id; const sub = $('[data-s=sub]'); if (sub) sub.value = s.sub; } }
             if (['access', 'zone'].includes(k)) { ctl.redraw(); return; }
             const p = $('[data-addr]'); if (p) p.textContent = SiteWizard2.address(s, ips[0]);
           },
